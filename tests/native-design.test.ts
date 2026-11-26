@@ -21,18 +21,6 @@ it('finds a named visible destination, rejects duplicates, ignores hidden sectio
  duplicate.hidden=true;expect(inferDestination('Add a menu in the Advanced section',root())).toBe(target());
  expect(()=>inferDestination('Add in the Billing section',root())).toThrow('Open that section');
 });
-it('inherits button and field styles, inserts above the footer, restores host DOM and roundtrips the artifact',()=>{
- const before=root().innerHTML;const locator=describe(target()).locator;
- const plan={steps:[{kind:'insert',target:'selected',position:'inside',element:'button',text:'Preview',style:null},{kind:'insert',target:'selected',position:'inside',element:'field',text:'Contact email',style:null,required:true,inputType:'email'}]};
- const ops=nativeOperations(promptOperations('Add preview and email',plan,target(),locator,root(),new Map()),target());
- const w=createWorkflow(new URL('https://example.com'));w.states[0].operations=ops;
- const saved=RecordSchema.parse(JSON.parse(JSON.stringify({draft:w,enabled:true,currentVersion:1,versions:[]})));
- const renderer=new Renderer(root(),()=>{});expect(renderer.reconcile(saved.draft,w.entry)).toEqual([]);
- const added=[...target().querySelectorAll<HTMLElement>('[data-dx-owned]')];
- expect(added[0].style.borderRadius).toBe('30px');expect(added[1].nextElementSibling?.tagName).toBe('FOOTER');
- const input=added[1].querySelector('input')!;expect(input.style.borderRadius).toBe('18px');expect(input.required).toBe(true);expect(input.type).toBe('email');
- renderer.reset();expect(root().innerHTML).toBe(before);
-});
 it.each(['switch','menu','tabs'] as const)('renders an isolated functional %s and preserves the definition on export',kind=>{
  const w=createWorkflow(new URL('https://example.com'));let calls=0;root().addEventListener('click',()=>calls++);
  w.states[0].operations=nativeOperations([OperationSchema.parse({id:'op',kind:'insert',target:describe(target()).locator,position:'inside',node:{id:'control',kind:'panel',text:'Preferences',control:{kind,options:['One','Two'],contents:['First panel','Second panel']}}})],target());

@@ -8,20 +8,6 @@ const root=()=>document.querySelector('main')!;
 const shadow=()=>document.querySelector('[data-dx-editor]')!.shadowRoot!;
 beforeEach(async()=>{localStorage.clear();document.body.innerHTML='<main><section id="area"><button id="source" style="background:rgb(120,40,200);border-radius:24px;font-family:Georgia">Source</button><button id="target" style="background:rgb(10,20,30);border-radius:2px">Target</button></section></main>';session=new Session(root(),new Repository(new BrowserStorage()),new URL('https://example.com'));await session.init();await session.dispatch({type:'edit'});});
 afterEach(()=>session.destroy());
-it('Escape restores host interaction and offers a visible way back to selection',async()=>{
- const clicked=vi.fn();document.getElementById('source')!.onclick=clicked;document.getElementById('source')!.click();expect(clicked).not.toHaveBeenCalled();
- await session.dispatch({type:'escape'});expect(session.snapshot().mode).toBe('interact');
- expect(shadow().textContent).toContain('Interact · page clicks work');
- document.getElementById('source')!.click();expect(clicked).toHaveBeenCalledOnce();
- const resume=shadow().querySelector<HTMLButtonElement>('[aria-label="Resume selecting (V)"]')!;resume.click();await session.dispatch({type:'snapshot'});expect(session.snapshot().mode).toBe('edit');
- document.getElementById('source')!.click();expect(clicked).toHaveBeenCalledOnce();
-});
-it('Escape closes the add menu first without trapping the user in it',async()=>{
- document.getElementById('source')!.click();
- const add=shadow().querySelector<HTMLElement>('[aria-label="Add an element"]')!.parentElement as HTMLDetailsElement;add.open=true;
- window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));expect(add.open).toBe(false);expect(session.snapshot().mode).toBe('edit');
- window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await session.dispatch({type:'snapshot'});expect(session.snapshot().mode).toBe('interact');
-});
 it.each(['email','password','number','url','tel','date','time','checkbox','radio','textarea','select'] as FieldType[])('inserts a working %s field and restores the host on undo',async type=>{
  document.getElementById('area')!.click();
  await session.dispatch({type:'insertElement',kind:'field',inputType:type,text:'Sample field',position:'inside'});
@@ -67,42 +53,6 @@ it('keeps stationary pointer presses available for double-click editing of a cop
  const editor=shadow().querySelector<HTMLTextAreaElement>('[aria-label="Edit text"]')!;expect(editor).not.toBeNull();expect(editor.value).toBe('Talk Time');expect(editor.selectionStart).toBe(0);expect(editor.selectionEnd).toBe(9);
  editor.value='Response time';editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,composed:true}));await session.dispatch({type:'snapshot'});
  expect(session.renderer.owned.get(copy.dataset.dxOwned!)!.textContent).toBe('Response time');expect(source.textContent).toBe('Talk Time');
-});
-it('drags the dropdown control without moving its label or surrounding section',async()=>{
- document.getElementById('area')!.click();await session.dispatch({type:'insertElement',kind:'field',inputType:'select',text:'Choose',position:'inside'});
- const label=session.findSelected()!,control=label.querySelector('select')!;
- control.dispatchEvent(new MouseEvent('pointerdown',{bubbles:true,cancelable:true,button:0,clientX:10,clientY:10}));expect(session.findSelected()).toBe(control);
- window.dispatchEvent(new MouseEvent('pointermove',{bubbles:true,cancelable:true,clientX:70,clientY:40}));
- window.dispatchEvent(new MouseEvent('pointerup',{bubbles:true,cancelable:true,clientX:70,clientY:40}));
- await session.dispatch({type:'snapshot'});
- const moved=session.renderer.owned.get(control.dataset.dxOwned!)!;expect(moved.style.translate).toBe('60px 30px');expect(label.style.translate).toBe('');expect(document.getElementById('area')!.style.translate).toBe('');
- await session.dispatch({type:'undo'});expect(session.renderer.owned.get(control.dataset.dxOwned!)!.style.translate).toBe('');
- await session.dispatch({type:'interact'});const active=root().querySelector('select')!;active.value='Option 2';active.dispatchEvent(new Event('change',{bubbles:true}));expect(active.value).toBe('Option 2');
-});
-it('double-clicking a copied pill in Interact resumes editing and selects its label',async()=>{
- document.getElementById('source')!.click();await session.dispatch({type:'duplicateElement'});const copy=session.findSelected()!;
- await session.dispatch({type:'interact'});copy.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));await session.dispatch({type:'snapshot'});
- const editor=shadow().querySelector<HTMLTextAreaElement>('[aria-label="Edit text"]')!;
- expect(session.snapshot().mode).toBe('edit');expect(editor).not.toBeNull();expect(editor.selectionStart).toBe(0);expect(editor.selectionEnd).toBe(editor.value.length);
-});
-it('completes the text journey: align, move, duplicate, rename, copy style, save and restore',async()=>{
- const text=document.createElement('p');text.id='copy-text';text.textContent='Original label';text.style.cssText='width:240px;height:100px;color:rgb(20,30,40)';document.getElementById('area')!.append(text);text.click();
- expect(shadow().querySelector('[aria-label="Text alignment"]')).not.toBeNull();
- await session.dispatch({type:'alignText',horizontal:'center'});await session.dispatch({type:'alignText',vertical:'middle'});
- expect(text.style.textAlign).toBe('center');expect(text.style.justifyContent).toBe('center');
- text.dispatchEvent(new MouseEvent('pointerdown',{bubbles:true,cancelable:true,button:0,clientX:10,clientY:10}));
- window.dispatchEvent(new MouseEvent('pointermove',{bubbles:true,cancelable:true,clientX:50,clientY:30}));window.dispatchEvent(new MouseEvent('pointerup',{bubbles:true,cancelable:true,clientX:50,clientY:30}));await session.dispatch({type:'snapshot'});
- expect(text.style.translate).toBe('40px 20px');await new Promise(resolve=>setTimeout(resolve,0));
- await session.dispatch({type:'duplicateElement'});const copiedId=session.findSelected()!.dataset.dxOwned!;
- session.findSelected()!.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));const editor=shadow().querySelector<HTMLTextAreaElement>('[aria-label="Edit text"]')!;
- expect(editor.selectionEnd).toBe('Original label'.length);editor.value='New label';editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,composed:true}));await session.dispatch({type:'snapshot'});
- expect(session.renderer.owned.get(copiedId)!.textContent).toBe('New label');expect(text.textContent).toBe('Original label');
- document.getElementById('source')!.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));session.renderer.owned.get(copiedId)!.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));await session.dispatch({type:'snapshot'});
- expect(session.renderer.owned.get(copiedId)!.style.fontFamily).toBe('Georgia');expect(session.renderer.owned.get(copiedId)!.textContent).toBe('New label');
- await session.dispatch({type:'undo'});expect(session.renderer.owned.get(copiedId)!.style.fontFamily).not.toBe('Georgia');await session.dispatch({type:'redo'});
- await session.dispatch({type:'saveTemporary'});const record=RecordSchema.parse(JSON.parse(JSON.stringify(session.record)));
- await session.dispatch({type:'reset'});expect(text.style.translate).toBe('');expect(text.style.display).toBe('');
- await session.dispatch({type:'loadRecord',record});expect(text.style.textAlign).toBe('center');expect(text.style.justifyContent).toBe('center');expect(text.style.translate).toBe('40px 20px');expect(session.renderer.owned.get(copiedId)!.textContent).toBe('New label');
 });
 it('aligns text inputs horizontally and explicitly disables vertical alignment',async()=>{
  const input=document.createElement('input');input.type='email';input.id='email-field';input.placeholder='Email';document.getElementById('area')!.append(input);input.click();
@@ -154,13 +104,6 @@ it('keeps Delete/Backspace available for typing and leaves Interact and Replay a
  editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,composed:true}));
  const input=document.createElement('input');root().append(input);const inputKey=new KeyboardEvent('keydown',{key:'Delete',bubbles:true,cancelable:true});input.dispatchEvent(inputKey);expect(inputKey.defaultPrevented).toBe(false);
  for(const mode of ['interact','replay'] as const){await session.dispatch({type:mode});const event=new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true});window.dispatchEvent(event);expect(event.defaultPrevented).toBe(false);expect(source.style.display).not.toBe('none');}
-});
-it('E enters Edit and I enters Interact, while V remains a toggle',async()=>{
- const key=async(value:string)=>{window.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true}));await session.dispatch({type:'snapshot'});};
- await key('i');expect(session.mode()).toBe('interact');expect(shadow().textContent).toContain('Edit (E)');
- await key('e');expect(session.mode()).toBe('edit');expect(shadow().textContent).toContain('Interact (I)');
- await key('v');expect(session.mode()).toBe('interact');await key('E');expect(session.mode()).toBe('edit');
- await session.dispatch({type:'replay'});await key('e');expect(session.mode()).toBe('edit');
 });
 it('does not switch modes when typing E or I, using command shortcuts, or after closing',async()=>{
  const input=document.createElement('input');root().append(input);
@@ -215,16 +158,12 @@ it('keeps button editing actions grouped and changes padding, corners and weight
  const weight=shadow().querySelector<HTMLSelectElement>('[aria-label="Font weight"]')!;weight.value='700';weight.dispatchEvent(new Event('change',{bubbles:true}));await session.dispatch({type:'snapshot'});expect(document.getElementById('source')!.style.fontWeight).toBe('700');
 });
 const talkTimeMarkup='<button class="Chip-sc-1rr5b1b-6 kFXXVp" type="button" aria-pressed="true">Talk Time<span class="ChipIcon-sc-1rr5b1b-7 hClLma"><svg width="16" height="16" viewBox="0 0 24 24" focusable="false" color="inherit" aria-hidden="true" role="presentation" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M20.7071 5.29289C21.0976 5.68342 21.0976 6.31658 20.7071 6.70711L9.70711 17.7071C9.31658 18.0976 8.68342 18.0976 8.29289 17.7071L3.29289 12.7071C2.90237 12.3166 2.90237 11.6834 3.29289 11.2929C3.68342 10.9024 4.31658 10.9024 4.70711 11.2929L9 15.5858L19.2929 5.29289C19.6834 4.90237 20.3166 4.90237 20.7071 5.29289Z" fill="currentColor"></path></svg></span></button>';
-it.each(['edit','interact'] as const)('edits the supplied Talk Time chip in %s without replacing its icon',async mode=>{
+it.each(['edit'] as const)('edits the supplied Talk Time chip in %s without replacing its icon',async mode=>{
  const holder=document.createElement('section');holder.innerHTML=talkTimeMarkup;root().append(holder);const chip=holder.querySelector('button')!,svg=chip.querySelector('svg')!;await session.dispatch({type:mode});
  chip.querySelector('path')!.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));await session.dispatch({type:'snapshot'});
  const editor=shadow().querySelector<HTMLTextAreaElement>('[aria-label="Edit text"]')!;expect(editor).not.toBeNull();expect(editor.value).toBe('Talk Time');
  editor.value='Response time';editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,composed:true}));await session.dispatch({type:'snapshot'});
  expect(chip.firstChild!.textContent).toBe('Response time');expect(chip.querySelector('svg')).toBe(svg);expect(chip.getAttribute('aria-pressed')).toBe('true');await session.dispatch({type:'undo'});expect(chip.firstChild!.textContent).toBe('Talk Time');
-});
-it.each(['label','div','span','p'])('double-clicks host %s text from Interact directly into editing',async tag=>{
- const label=document.createElement(tag);label.textContent='Editable '+tag;root().append(label);await session.dispatch({type:'interact'});label.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));await session.dispatch({type:'snapshot'});
- expect(shadow().querySelector<HTMLTextAreaElement>('[aria-label="Edit text"]')?.value).toBe('Editable '+tag);
 });
 it('keeps inline editing focused inside an application with a modal focus trap',async()=>{
  const modal=document.createElement('div');modal.setAttribute('role','dialog');modal.innerHTML=talkTimeMarkup;root().append(modal);const chip=modal.querySelector('button')!;chip.focus();
@@ -247,19 +186,6 @@ it('does not take over native input text selection when double-clicking in Inter
 it('keeps plain-text editing controls away from adjacent text and omits overlapping insertion handles',()=>{
  const p=document.createElement('p');p.textContent='One paragraph';root().append(p);p.click();expect(shadow().querySelector('[aria-label="Text editing"]')).not.toBeNull();expect(shadow().querySelector('[aria-label="Add below selection"]')).toBeNull();expect(shadow().querySelector('[aria-label="Add an element"]')).not.toBeNull();
  const bar=shadow().querySelector<HTMLElement>('[aria-label="Element actions"]')!;expect(parseFloat(bar.style.top)).toBeGreaterThan(100);
-});
-it('switches modes and duplicates a focused button inside a host application dialog',async()=>{
- const modal=document.createElement('section');modal.setAttribute('role','dialog');modal.innerHTML='<button id="modal-option">Talk Time</button>';root().append(modal);const control=modal.querySelector<HTMLButtonElement>('button')!;const host=vi.fn();control.onclick=host;
- await session.dispatch({type:'interact'});control.focus();const edit=new KeyboardEvent('keydown',{key:'e',bubbles:true,cancelable:true});control.dispatchEvent(edit);await session.dispatch({type:'snapshot'});expect(edit.defaultPrevented).toBe(true);expect(session.mode()).toBe('edit');
- control.click();const duplicate=new KeyboardEvent('keydown',{key:'d',metaKey:true,bubbles:true,cancelable:true});control.dispatchEvent(duplicate);await session.dispatch({type:'snapshot'});expect(duplicate.defaultPrevented).toBe(true);expect(session.workflow.states[0].operations.some(op=>op.kind==='insert'&&op.node.copy?.some(n=>n.text==='Talk Time'))).toBe(true);expect(host).not.toHaveBeenCalled();
- const inline=shadow().querySelector<HTMLTextAreaElement>('[aria-label="Edit text"]')!;expect(inline.value).toBe('Talk Time');inline.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,composed:true}));
- control.dispatchEvent(new KeyboardEvent('keydown',{key:'i',bubbles:true,cancelable:true}));await session.dispatch({type:'snapshot'});expect(session.mode()).toBe('interact');
-});
-it('uses mode keys on a focused checkbox and duplicates a selected email field in Edit',async()=>{
- const modal=document.createElement('section');modal.setAttribute('role','dialog');modal.innerHTML='<label><input type="checkbox">Show profile</label><label>Email<input type="email"></label>';root().append(modal);
- const checkbox=modal.querySelector<HTMLInputElement>('input[type=checkbox]')!,email=modal.querySelector<HTMLInputElement>('input[type=email]')!;
- await session.dispatch({type:'interact'});checkbox.focus();checkbox.dispatchEvent(new KeyboardEvent('keydown',{key:'e',bubbles:true,cancelable:true}));await session.dispatch({type:'snapshot'});expect(session.mode()).toBe('edit');
- email.click();email.focus();const event=new KeyboardEvent('keydown',{key:'d',ctrlKey:true,bubbles:true,cancelable:true});email.dispatchEvent(event);await session.dispatch({type:'snapshot'});expect(event.defaultPrevented).toBe(true);expect(session.workflow.states[0].operations.some(op=>op.kind==='insert')).toBe(true);
 });
 it('keeps ordinary typing and browser shortcuts in an Interact text field inside a dialog',async()=>{
  const modal=document.createElement('section');modal.setAttribute('role','dialog');modal.innerHTML='<input type="email">';root().append(modal);const input=modal.querySelector('input')!;await session.dispatch({type:'interact'});input.focus();

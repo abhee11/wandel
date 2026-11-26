@@ -11,6 +11,8 @@ afterEach(()=>{delete (globalThis as {__wandelContentStarted?:boolean}).__wandel
 it('removes stale editing controls before the next page interaction and stops snapshot sends',async()=>{
  const runtime:{id?:string;sendMessage:ReturnType<typeof vi.fn>;onMessage:unknown;onConnect:unknown}={id:'wandel',sendMessage:vi.fn(async()=>({})),onMessage:{addListener:vi.fn()},onConnect:{addListener:vi.fn()}};vi.stubGlobal('chrome',{runtime});
  await import('../extension/content/index');await Promise.resolve();
+ // At startup the page asks whether Wandel's panel is open; only sends after the extension goes away matter here.
+ runtime.sendMessage.mockClear();
  delete runtime.id;
  const pageClick=vi.fn();window.addEventListener('pointerdown',pageClick,{once:true});window.dispatchEvent(new Event('pointerdown'));
  expect(state.destroy).toHaveBeenCalledOnce();expect(state.unsubscribe).toHaveBeenCalledOnce();expect(pageClick).toHaveBeenCalledOnce();

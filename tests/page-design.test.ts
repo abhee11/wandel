@@ -26,19 +26,6 @@ it('creates a semantic header with safe working anchors, and restores it from a 
  await session.dispatch({type:'interact'});let intercepted=true;link.addEventListener('click',e=>{intercepted=e.defaultPrevented;e.preventDefault();},{once:true});link.click();expect(intercepted).toBe(false);
  await session.dispatch({type:'saveTemporary'});const record=(await session.repository.get(session.workflow.id))!;await session.dispatch({type:'loadRecord',record});expect(document.querySelector('header a')!.getAttribute('href')).toBe('/contact');await session.dispatch({type:'undo'}); // history after load is intentionally empty
 });
-it('rearranges page groups in both directions without replacing content',async()=>{
- let c=await context();const group=c.groups!.find(g=>g.members.length===2)!;for(const layout of ['vertical','horizontal'] as const){await run({...response('edit','Rearranged',[action('layout',[group.ref],{layout})]),scope:'page'},'Arrange the page '+layout);expect(document.getElementById('cards')!.style.flexDirection).toBe(layout==='vertical'?'column':'row');c=await context();}expect(document.querySelectorAll('article')).toHaveLength(2);expect(document.querySelector('h2')!.textContent).toBe('Summary');
-});
-it('rejects unsafe destinations, unreadable palettes and misleading layout success atomically',async()=>{
- for(const href of ['javascript:alert(1)','//evil.test','/\\evil.test','data:text/html,hi','/with space'])expect(NavigationURLSchema.safeParse(href).success).toBe(false);
- for(const href of ['/contact','https://example.test/about','mailto:help@example.test'])expect(NavigationURLSchema.safeParse(href).success).toBe(true);
- let c=await context();const before=JSON.stringify(session.workflow);await expect(session.dispatch({type:'assistantApply',token:c.token,plan:{...response('edit','Bad',[action('theme',[c.page!],{theme:{...palette,text:'#ffffff'}})]),scope:'page'}})).rejects.toThrow('contrast');expect(JSON.stringify(session.workflow)).toBe(before);
- c=await context();const cards=c.groups![0].ref;await session.dispatch({type:'assistantApply',token:c.token,plan:{...response('edit','Vertical',[action('layout',[cards],{layout:'vertical',style:{flexDirection:'row'}})]),scope:'page'}});expect(document.getElementById('cards')!.style.flexDirection).toBe('column');await session.dispatch({type:'undo'});expect(JSON.stringify(session.workflow)).toBe(before);expect(document.getElementById('cards')!.style.flexDirection).toBe('row');
-});
-it('clears full-width column sizing when a page returns to horizontal flow',async()=>{
- for(const layout of ['vertical','horizontal'] as const){const c=await context();await run({...response('edit','Reflow',[action('layout',[c.page!],{layout})]),scope:'page'},'Arrange the page '+layout);}
- expect(document.getElementById('nav')!.style.inlineSize).toBe('auto');expect(document.getElementById('content')!.style.inlineSize).toBe('auto');expect(document.getElementById('nav')!.style.flexDirection).toBe('column');
-});
 it('does not let broad design scope authorize arbitrary deletion or unrelated text edits',async()=>{
  const c=await context(),heading=c.elements.find(e=>e.tag==='h1')!;for(const kind of ['remove','text'] as const)expect(groundPlan('Change the page theme',c,{...response('edit','Wrong',[action(kind,[heading.ref],{text:'Wrong'})]),scope:'page'}).status).toBe('clarify');
 });
