@@ -7,7 +7,29 @@ export type LibraryComponent={id:string;name:string;pattern:string|null;copy:Com
 export const teamKey=(origin:string)=>'knowledge:team:'+origin,libraryKey=(origin:string)=>'knowledge:library:'+origin;
 const local=()=>{try{return typeof chrome!=='undefined'?chrome.storage?.local:undefined;}catch{return undefined;}};
 export async function chosenTeam(origin:string):Promise<string|null>{const k=teamKey(origin);const saved=(await local()?.get(k).catch(()=>({})))as Record<string,unknown>|undefined;return typeof saved?.[k]==='string'?saved[k] as string:null;}
-export async function chooseTeam(origin:string,team:string|null){const area=local();if(!area)return;if(team)await area.set({[teamKey(origin)]:team});else await area.remove([teamKey(origin),libraryKey(origin)]);}
+const offKey=(origin:string)=>'knowledge:off:'+origin,PERSONAL_KEY='knowledge:personal-team',PERSONAL_NAME='Just me';
+/** Choosing None for an app is remembered, so App knowledge stays off there instead of switching itself back on. */
+export async function chooseTeam(origin:string,team:string|null){const area=local();if(!area)return;if(team){await area.set({[teamKey(origin)]:team});await area.remove(offKey(origin));}else{await area.remove([teamKey(origin),libraryKey(origin)]);await area.set({[offKey(origin)]:true});}}
+/** Someone who isn't on a team gets App knowledge by default: a private one-person team, learning each app they open.
+ * People on a real team keep the team's choice; an owner switches it on there. Returns the team now learning, if any. */
+export async function ensurePersonalKnowledge(origin:string):Promise<string|null>{
+ const area=local();if(!area)return null;
+ const saved=await area.get([offKey(origin),PERSONAL_KEY,teamKey(origin)]).catch(()=>({})) as Record<string,unknown>;
+ if(saved[offKey(origin)])return null;
+ const {teams}=await knowledgeStatus(origin);
+ let personal=typeof saved[PERSONAL_KEY]==='string'?teams.find(t=>t.id===saved[PERSONAL_KEY]&&t.role==='owner'):undefined;
+ if(!personal){
+  if(teams.length)return null;
+  const created=await accountAPI<{id:string;name:string;role:'owner'}>('/teams','POST',{name:PERSONAL_NAME});
+  await area.set({[PERSONAL_KEY]:created.id});personal={id:created.id,name:created.name,role:'owner',enabled:false};
+ }
+ // An app already set to another team keeps it.
+ const chosen=typeof saved[teamKey(origin)]==='string'?saved[teamKey(origin)] as string:null;
+ if(chosen&&chosen!==personal.id)return null;
+ if(!personal.enabled)await enableKnowledge(personal.id,origin);
+ if(chosen!==personal.id)await area.set({[teamKey(origin)]:personal.id});
+ return personal.id;
+}
 const q=(origin:string)=>'?origin='+encodeURIComponent(origin);
 export const knowledgeStatus=(origin:string)=>accountAPI<{teams:KnowledgeTeam[]}>('/knowledge'+q(origin));
 export const readKnowledge=(team:string,origin:string)=>accountAPI<{screens:{pattern:string;summary:{title:string;headings:string[]};updatedAt:string}[];design:Record<string,Record<string,string>>|null;components:LibraryComponent[];rules:{id:string;text:string}[]}>(`/knowledge/${team}${q(origin)}`);

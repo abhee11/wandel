@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {blankCopy} from './blank';
-import {addComponent,addRule,chooseTeam,chosenTeam,enableKnowledge,forgetKnowledge,knowledgeStatus,readKnowledge,removeComponent,removeRule,storeLibrary,type KnowledgeTeam} from './store';
+import {addComponent,addRule,chooseTeam,chosenTeam,ensurePersonalKnowledge,enableKnowledge,forgetKnowledge,knowledgeStatus,readKnowledge,removeComponent,removeRule,storeLibrary,type KnowledgeTeam} from './store';
 import {copiedElement} from '../content/tabClipboard';
 type Known=Awaited<ReturnType<typeof readKnowledge>>;
 /** App knowledge for this app: which team learns it, what it has learned, the team's rules and component library. */
@@ -15,7 +15,7 @@ export function KnowledgeSection({origin,pattern}:{origin:string;pattern:string}
   const t=list.find(x=>x.id===current)!;
   if(t.enabled){const k=await readKnowledge(current,origin);setKnown(k);await storeLibrary(origin,k.components);}else setKnown(null);
  };
- useEffect(()=>{if(!/^https?:/.test(origin))return;void (async()=>{const chosen=await chosenTeam(origin);setTeam(chosen);try{await load(chosen);}catch(error){if(error instanceof Error&&/sign in/i.test(error.message))setSignedOut(true);}})();},[origin]);
+ useEffect(()=>{if(!/^https?:/.test(origin))return;void (async()=>{await ensurePersonalKnowledge(origin).catch(()=>null);const chosen=await chosenTeam(origin);setTeam(chosen);try{await load(chosen);}catch(error){if(error instanceof Error&&/sign in/i.test(error.message))setSignedOut(true);}})();},[origin]);
  if(!/^https?:/.test(origin))return null;
  const host=new URL(origin).host,current=teams?.find(t=>t.id===team);
  return <details className="dx-project-brief dx-knowledge"><summary>App knowledge {current?.enabled?<small>· learning for {current.name}</small>:<small>· off</small>}</summary>

@@ -4,7 +4,7 @@ export function Privacy(){
  return <main className="legal">
   <a className="brand" href="/"><img src="/brand/wandel-mark.svg" alt=""/>Wandel</a>
   <h1>Privacy policy</h1>
-  <p className="legal-date">Last updated November 25, 2026</p>
+  <p className="legal-date">Last updated November 26, 2026</p>
   <p>Wandel is made by Studio447. It is a Chrome extension that lets you prototype changes to the web pages you use, by describing them in chat or editing them directly. This policy explains what Wandel collects, why, who else handles it, and how to reach us. Questions go to <a href={'mailto:'+contact}>{contact}</a>.</p>
 
   <h2>What we collect</h2>
@@ -42,7 +42,7 @@ export function Privacy(){
 
   <h3>Teams and App knowledge</h3>
   <p>If you create or join a team, we keep the team’s name, who is on it and their roles, and pending invites with the email address each was sent to. Invite emails are sent through Resend.</p>
-  <p>App knowledge is off until a team owner switches it on for an app. Then, while team members use Wandel on that app, we keep for the team: each screen’s address pattern with identifiers removed (such as <code>/groups/:id</code>), the app’s design (colours, fonts, sizes, corners, shadows), the words of its controls and short headings, components a member chooses to save, and rules the team writes. Everything else on the page, such as names, numbers, messages and anything typed into it, is replaced with placeholder letters in your browser before anything is sent, and our server refuses anything that still looks like an email address, phone number or running text. Only members of that team can see or use it. It is added to the AI requests of team members working on that app.</p>
+  <p>If you are signed in and not on a team, App knowledge is on by default: Wandel makes you a private one-person team called “Just me” and learns each app you use it on, for you alone. Turn it off for an app by choosing None under App knowledge in Wandel; it then stays off for that app. On a shared team, App knowledge is off until a team owner switches it on for an app. While it is on for an app and you or your team use Wandel there, we keep for the team: each screen’s address pattern with identifiers removed (such as <code>/groups/:id</code>), the app’s design (colours, fonts, sizes, corners, shadows), the words of its controls and short headings, components a member chooses to save, and rules the team writes. Everything else on the page, such as names, numbers, messages and anything typed into it, is replaced with placeholder letters in your browser before anything is sent, and our server refuses anything that still looks like an email address, phone number or running text. Only members of that team can see or use it. It is added to the AI requests of team members working on that app.</p>
 
   <h2>What stays on your computer</h2>
   <p>Drafts of your prototypes, your chat history, your settings and chosen AI model, what Wandel has learned about how an app’s data is shaped, elements you copy between tabs and values shared between your tabs are kept in your browser’s storage for the extension. They are not sent to us unless you save, share or ask the AI about them, and they are removed when you remove Wandel.</p>
