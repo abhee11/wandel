@@ -142,17 +142,18 @@ it('saves complete workflows atomically, deduplicates retries, and rejects stale
  expect((await request('/api/workflows','GET',undefined,other)).body.workflows).toEqual([]);
  expect((db.prepare('SELECT count(*) n FROM prototype_versions').get() as any).n).toBe(2);
 });
-it('checks depth and version limits only on save and leaves the previous save unchanged',async()=>{
+it('checks depth on save and keeps only the newest versions a free account allows',async()=>{
  const cookie=await signup(),workflow=createWorkflow(new URL('https://example.com'));
  let revision:null|number=null;
  for(let i=0;i<3;i++){const result=await request('/api/workflows','POST',{workflow,revision,requestId:randomUUID()},cookie);expect(result.status).toBe(200);revision=result.body.revision;}
- const blocked=await request('/api/workflows','POST',{workflow,revision,requestId:randomUUID()},cookie);expect(blocked.body.error.code).toBe('VERSION_LIMIT_REACHED');expect((await request('/api/workflows/'+workflow.id,'GET',undefined,cookie)).body.revision).toBe(3);
+ // A free account keeps its newest 3 versions: a 4th save succeeds and drops the oldest.
+ const fourth=await request('/api/workflows','POST',{workflow,revision,requestId:randomUUID()},cookie);expect(fourth.status).toBe(200);expect(fourth.body.revision).toBe(4);expect((db.prepare('SELECT version FROM prototype_versions ORDER BY version').all() as any[]).map(v=>v.version)).toEqual([2,3,4]);
  const deep=createWorkflow(new URL('https://example.com'));for(let i=0;i<6;i++)deep.states.push({id:'step-'+i,title:'Step',view:'panel',parent:deep.states.at(-1)!.id,operations:[]});
  expect((await request('/api/workflows','POST',{workflow:deep,revision:null,requestId:randomUUID()},cookie)).body.error.code).toBe('DEPTH_LIMIT_REACHED');
  expect((db.prepare('SELECT count(*) n FROM prototypes').get() as any).n).toBe(1);
  await pro(cookie);
  expect((await request('/api/workflows','POST',{workflow:deep,revision:null,requestId:randomUUID()},cookie)).status).toBe(200);
- expect((await request('/api/workflows','POST',{workflow,revision:3,requestId:randomUUID()},cookie)).body.record.versions).toHaveLength(4);
+ expect((await request('/api/workflows','POST',{workflow,revision:4,requestId:randomUUID()},cookie)).body.record.versions).toHaveLength(4);
 });
 it('uses a verified Clerk subject, isolates accounts, and disables legacy auth in Clerk mode',async()=>{
  cfg.authMode='clerk';
