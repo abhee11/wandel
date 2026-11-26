@@ -42,8 +42,11 @@ describe('version persistence',()=>{
  });
 });
 
-it('gives new flows context and unique dated names, without query tokens or replacing custom names',()=>{
- const url=new URL('https://example.com/customers?token=private#secret');const a=createWorkflow(url),b=createWorkflow(url);
- expect(a.name).toContain('Flow — example.com/customers — ');expect(a.name).toContain(a.createdAt.slice(0,10));expect(a.name).not.toContain('private');expect(a.name).not.toContain('secret');expect(a.name).not.toBe(b.name);expect(hasDefaultWorkflowName(a)).toBe(true);
+it('names new flows after their page, without query tokens, and keeps custom names',()=>{
+ const url=new URL('https://example.com/customers?token=private#secret');const a=createWorkflow(url);
+ expect(a.name).toBe('Customers');expect(a.name).not.toContain('private');expect(a.name).not.toContain('secret');expect(hasDefaultWorkflowName(a)).toBe(true);
+ // Numeric and id segments are skipped; with no usable segment the site name is used.
+ expect(createWorkflow(new URL('https://example.com/groups/102949')).name).toBe('Groups');expect(createWorkflow(new URL('https://www.example.com/')).name).toBe('Example');
+ expect(createWorkflow(new URL('https://example.com/team-settings')).name).toBe('Team Settings');
  expect(defaultWorkflowName(url,a.createdAt,a.id)).toBe(a.name);expect(hasDefaultWorkflowName({...a,name:'My risk workflow'})).toBe(false);expect(hasDefaultWorkflowName({...a,name:'Untitled workflow'})).toBe(true);expect(createWorkflow(url,'My flow').name).toBe('My flow');
 });
