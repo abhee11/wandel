@@ -316,7 +316,7 @@ export function compileAssistant(workflow:Workflow,stateId:string,planInput:unkn
   }else if(action.kind==='restore'){
    // Wandel takes back its own looks by dropping those edits, so what was there before returns exactly, gradients included. Sizes, moves and arrangements stay.
    const roots=targets.map(target=>target.node),within=(locator:Locator)=>{let node:HTMLElement|null=null;try{node=resolveLayoutSource(locator)||null;}catch{/* an edit for a view that is not open */}return !!node&&roots.some(root=>root.contains(node));};
-   const paint=/^(background|color|box-?shadow|border|outline|opacity|filter|text-?shadow)/i;
+   const paint=/^(background|color|icon-color|fill|stroke|box-?shadow|border|outline|opacity|filter|text-?shadow)/i;
    const look=(op:Operation)=>op.kind==='appearance'||op.kind==='css'&&op.css.split(';').every(rule=>!rule.trim()||paint.test(rule.trim()))||op.kind==='style'&&!op.arrangement&&!op.layoutChange&&Object.keys(op.style).every(key=>paint.test(key));
    const before=opsState.operations.length;
    opsState.operations=opsState.operations.filter(op=>!(look(op)&&'target' in op&&within(op.target as Locator)));

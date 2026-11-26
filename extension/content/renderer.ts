@@ -13,6 +13,7 @@ import {mountChoices} from './nativeChoices';
 import {mountSettings} from './settingsFeature';
 import {copyDOM} from './copyDOM';
 import {renderIcon} from './copyIcon';
+import {paintIcons} from '../assistant/icons';
 import type { Workflow, Operation, Locator } from '../shared/model';
 import { renderLineage, lineage } from '../prototype/engine';
 import { editableText } from './text';
@@ -305,7 +306,10 @@ export class Renderer {
       const before=[...svg.childNodes],viewBox=svg.getAttribute('viewBox'),replacement=renderIcon(op.icon),after=[...replacement.childNodes];svg.setAttribute('viewBox',op.icon.viewBox);svg.replaceChildren(...after);this.applied.set(op.id,{target,icon:{svg,before,after,viewBox}});return;
     }
     if(op.kind==='css'){
-      const styles=safeDeclarations(op.css).map(([key,value])=>{const before=target.style.getPropertyValue(key),priority=target.style.getPropertyPriority(key);target.style.setProperty(key,value,'important');return {key,before,priority,after:target.style.getPropertyValue(key)};});
+      const declarations=safeDeclarations(op.css),icon=declarations.filter(([key])=>key==='icon-color');
+      const styles:{node?:HTMLElement;key:string;before:string;priority:string;after:string}[]=declarations.filter(([key])=>key!=='icon-color').map(([key,value])=>{const before=target.style.getPropertyValue(key),priority=target.style.getPropertyPriority(key);target.style.setProperty(key,value,'important');return {key,before,priority,after:target.style.getPropertyValue(key)};});
+      // icon-color repaints the SVG icons inside the target, part by part; Undo restores each part.
+      for(const [,value] of icon){const painted=paintIcons(target,value);if(!painted.length)throw new Error('There is no SVG icon here to recolour. A picture icon can only be tinted with a css filter.');styles.push(...painted);}
       if(!styles.length)throw new Error('The style change had no usable CSS.');this.applied.set(op.id,{target,styles});return;
     }
     if(op.kind==='choice'){
