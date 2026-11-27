@@ -4,7 +4,8 @@ import {accountAPI,AccountError,signIn,startUpgrade} from './accountClient';
 import type {Bridge} from './bridge';
 import type {SavedRecord,Snapshot,Workflow} from '../shared/model';
 const gates=new Set(['DEPTH_LIMIT_REACHED','VERSION_LIMIT_REACHED','WORKFLOW_LIMIT_REACHED','PRO_REQUIRED']);
-export function SaveFlow({snapshot,bridge,onClose}:{snapshot:Snapshot;bridge:Bridge;onClose:()=>void}){
+/** With `onSaved` (Save and start new) a successful save hands back instead of showing where it went. */
+export function SaveFlow({snapshot,bridge,onClose,onSaved}:{snapshot:Snapshot;bridge:Bridge;onClose:()=>void;onSaved?:()=>void}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[code,setCode]=useState(''),[notice,setNotice]=useState('');
  const [name,setName]=useState(snapshot.workflow.name==='Untitled workflow'?defaultWorkflowName(new URL(snapshot.workflow.origin+snapshot.workflow.route),snapshot.workflow.createdAt,snapshot.workflow.id):snapshot.workflow.name);
  const [conflict,setConflict]=useState(false);
@@ -30,19 +31,20 @@ export function SaveFlow({snapshot,bridge,onClose}:{snapshot:Snapshot;bridge:Bri
   if(result.revision!==result.savedRevision)throw new AccountError('REVISION_CONFLICT','Your save succeeded, but another device has since saved a newer version. Open it from Account saves.');
   await bridge.send({type:'acknowledgeSave',record:result.record,expected:a.workflow});attempt.current=null;
   window.dispatchEvent(new Event('wandel-account-refresh'));
+  if(onSaved)return onSaved();
   setNotice(`Saved to your account as v${result.record.currentVersion}. Available wherever you sign in to the same Wandel server.`);
  }
  // Conflict choices: this draft replaces the account copy, becomes a new flow, or gives way to the account copy.
  async function replaceAccountCopy(){const latest=await namedSnapshot(),me=await accountAPI('/me'),server=await accountAPI<{revision:number}>('/workflows/'+encodeURIComponent(latest.workflow.id));await chrome.storage.local.set({[`wandelRevision:${me.user.id}:${latest.workflow.id}`]:server.revision});setConflict(false);await save();}
  async function saveAsNew(){const copy=await bridge.send({type:'duplicate'});setConflict(false);setName(copy.workflow.name);await save(true);}
  function openAccountCopy(){setConflict(false);onClose();window.dispatchEvent(new Event('wandel-account-open'));}
- return <section className="dx-save-dialog" role="dialog" aria-label="Save workflow"><div className="dx-section-title">SAVE YOUR WORKFLOW <button className="dx-small" disabled={busy} onClick={onClose}>Close</button></div>
+ return <section className="dx-save-dialog" role="dialog" aria-label="Save workflow"><div className="dx-section-title">{onSaved?'SAVE, THEN START NEW':'SAVE YOUR WORKFLOW'} <button className="dx-small" disabled={busy} onClick={onClose}>Close</button></div>
  <label className="dx-save-name">Flow name<input aria-label="Save workflow name" autoFocus value={name} maxLength={300} disabled={busy} onChange={e=>{setName(e.target.value);setNotice('');}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/></label><p>{snapshot.workflow.states.length} screens / states · {snapshot.workflow.edges.length} connections. Name saved with your workflow.</p>
  {error&&<p role="alert" className="dx-alert error">{error}</p>}{conflict&&<div className="dx-conflict" role="group" aria-label="Resolve save conflict"><button className="dx-primary" disabled={busy} onClick={()=>void run(replaceAccountCopy)}>Replace account copy with this one</button><button className="dx-secondary" disabled={busy} onClick={()=>void run(saveAsNew)}>Save this as a new flow</button><button className="dx-secondary" disabled={busy} onClick={openAccountCopy}>Open the account copy instead</button></div>}{notice&&<p role="status" className="dx-alert">{notice}</p>}
  <button className="dx-primary" disabled={busy} onClick={()=>void run(save)}>{busy?'Working…':'Save to my account'}</button><p className="dx-muted">Persistent, versioned, and available across browsers connected to your account.</p>
  {(code==='AUTH_REQUIRED'||code==='AUTH_NOT_CONFIGURED')&&<button className="dx-secondary" disabled={busy} onClick={()=>void run(async()=>{await signIn();setNotice('Finish signing in, return to this app tab, then click Save to my account. Your draft stays here.');})}>Sign in ↗</button>}
  {gates.has(code)&&<button className="dx-primary" disabled={busy} onClick={()=>void run(async()=>{await startUpgrade();setNotice('Checkout opened. Return to this app tab after payment, then save again. Canceled checkout leaves your draft unchanged.');})}>Upgrade ↗</button>}
- <hr/><button className="dx-secondary" disabled={busy} onClick={()=>void run(async()=>{await namedSnapshot();await bridge.send({type:'saveTemporary'});setNotice('Saved on this computer as a version. It stays after Chrome restarts, but is not in your account or on other devices.');})}>Save on this computer · Free</button>
+ <hr/><button className="dx-secondary" disabled={busy} onClick={()=>void run(async()=>{await namedSnapshot();await bridge.send({type:'saveTemporary'});if(onSaved)return onSaved();setNotice('Saved on this computer as a version. It stays after Chrome restarts, but is not in your account or on other devices.');})}>Save on this computer · Free</button>
  <p className="dx-muted">Kept in this Chrome profile, including after restarts. Not synced to your account. No sign-in required.</p>
  <button className="dx-small" disabled={busy} onClick={onClose}>Keep editing</button></section>;
 }

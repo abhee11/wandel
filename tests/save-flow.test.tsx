@@ -47,3 +47,14 @@ it('keeps the save dialog to saving: sharing lives in the Share view',async()=>{
 it('does not rename or save a different workflow if the active app changed',async()=>{
  await mount();send.mockResolvedValue({...snapshot,workflow:{...snapshot.workflow,id:'different'}});await rename('My flow');await click('Save to my account');expect(accountAPI).not.toHaveBeenCalled();expect(element.textContent).toContain('active workflow changed');expect(send).not.toHaveBeenCalledWith(expect.objectContaining({type:'rename'}));
 });
+
+it('Save and start new hands back only after a save succeeds',async()=>{
+ const onSaved=vi.fn();let fail=true;const record={draft:snapshot.workflow,enabled:true,currentVersion:1,versions:[{number:1,savedAt:new Date().toISOString(),workflow:snapshot.workflow}]};
+ vi.mocked(accountAPI).mockImplementation(async(path)=>{if(path==='/me')return {user:{id:'a'}};if(fail)throw new AccountError('CONNECTION_FAILED','Connection lost');return {record,revision:1,savedRevision:1};});
+ vi.stubGlobal('chrome',{storage:{session:{get,set},local:{get:vi.fn(async()=>({})),set:vi.fn(async()=>{})}}});
+ await act(async()=>root.render(<SaveFlow snapshot={snapshot} bridge={{send,subscribe:()=>()=>{}}} onClose={()=>{}} onSaved={onSaved}/>));
+ expect(element.textContent).toContain('SAVE, THEN START NEW');
+ await click('Save to my account');expect(onSaved).not.toHaveBeenCalled();expect(element.textContent).toContain('Connection lost');
+ fail=false;await click('Save to my account');expect(onSaved).toHaveBeenCalledOnce();
+ await click('Save on this computer');expect(send).toHaveBeenCalledWith({type:'saveTemporary'});expect(onSaved).toHaveBeenCalledTimes(2);
+});
