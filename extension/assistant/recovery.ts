@@ -8,7 +8,7 @@ export function plainReason(reason:string){
  return reason.length>220?reason.slice(0,200).replace(/\s+\S*$/,'')+'…':reason;
 }
 /** Keep implementation failures out of the conversation without implying success. */
-export function conversationRecovery(detail:string,applying=false){
+export function conversationRecovery(detail:string,applying=false):{text:string;retryable:boolean;signIn?:boolean}{
  const limit=/\[(AI_LIMIT_REACHED|RATE_LIMITED|AI_RATE_LIMITED|AI_NOT_CONFIGURED|ASSISTANT_DISABLED|ASSISTANT_TIMEOUT|INCOMPLETE_PLAN)([^\]]*)\]/.exec(detail);
  // Once an edit is being applied its outcome is unconfirmed, so the general applying message below applies instead.
  if(limit&&!applying){const field=(name:string)=>new RegExp(';'+name+'=([^;\\]]+)').exec(limit[2])?.[1];const resets=field('resets'),wait=Number(field('wait'));
@@ -21,7 +21,7 @@ export function conversationRecovery(detail:string,applying=false){
  if(/no credits remaining|credit_balance_exhausted/i.test(detail))return {text:'The OpenAI account behind Wandel has run out of credits, so no AI request can run. Nothing was changed. Add credits in OpenAI billing, then press Retry.',retryable:true};
  if(/429|rate limit|credits|quota|billing|spending limit/i.test(detail))return {text:'Wandel’s AI service has reached its provider usage limit (this isn’t your account’s allowance). Nothing was changed; press Retry later.',retryable:!applying};
  // Only a real sign-in failure says so: the token was missing or refused. A detail that merely mentions an account doesn't.
- if(/Sign in under Account|AUTH_REQUIRED|AUTH_NOT_CONFIGURED|\b401\b|Unauthorized/i.test(detail))return {text:'Wandel couldn’t confirm you’re signed in, so nothing was sent or changed. Open Account to check you’re signed in (sign in again if it asks), then press Retry. Your conversation is kept.',retryable:!applying};
+ if(/Sign in under Account|AUTH_REQUIRED|AUTH_NOT_CONFIGURED|\b401\b|Unauthorized/i.test(detail))return {text:'Sign in first to continue. Nothing was sent or changed, and your conversation is kept.',retryable:!applying,signIn:true};
  if(/rolled back: Visual review found/i.test(detail))return {text:'I restored the previous layout because the attempted change did not match your request. I haven’t completed the edit. Your request is still in this conversation, and the previous design is preserved.',retryable:true};
  if(/rolled back: Preview could not be applied/i.test(detail)){const reason=plainReason(detail.replace(/^[\s\S]*?Preview could not be applied:?\s*/i,'').trim());return {text:'I couldn’t apply that change to this page, so I restored the previous layout'+(reason?': '+reason.replace(/\.?$/,'.'):'.')+' Your request is still in this conversation.',retryable:true};}
  // Rendered checks explain the problem in plain language; element and geometry details stay in the diagnostic.

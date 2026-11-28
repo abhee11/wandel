@@ -36,7 +36,7 @@ type Case={pages:Record<string,string>;start:string;
  /** Clicking an element whose text matches takes the app to that page, as the app's own switcher would. */
  links?:{text:RegExp;url:string}[]};
 /** Words the user must never see: fixed dead ends from before 0.4.8. */
-const deadEnds=[/Open it from Your flow/i,/Existing application/i,/Active tab changed/i,/couldn’t confirm you’re signed in/i,/pick one of them/i,/open that screen first/i];
+const deadEnds=[/Open it from Your flow/i,/Existing application/i,/Active tab changed/i,/couldn’t confirm you’re signed in/i,/Sign in first to continue/i,/pick one of them/i,/open that screen first/i];
 const cases:Record<string,()=>Case>={
  // Same path, different query, like M2's activities: copy something from the first page onto the second.
  'hn-pages':()=>({pages:{'https://replay.test/news?p=1':scratch+'/hn-p1.html','https://replay.test/news?p=2':scratch+'/hn-p2.html'},start:'https://replay.test/news?p=1',

@@ -8,3 +8,9 @@ describe('plain failure messages',()=>{
  it('explains a target with several labels',()=>{expect(conversationRecovery('Preview not applied: This target contains several independent labels. Inspect its child labels before choosing which text to change.').text).toMatch(/several pieces of text/);});
  it('says a timeout ran out of time',()=>{expect(conversationRecovery('[ASSISTANT_TIMEOUT]').text).toMatch(/ran out of time/);});
 });
+
+it('asks a signed-out person to sign in, with a button, before anything is sent',()=>{
+ for(const detail of ['[AUTH_REQUIRED] Sign in under Account','Request failed: 401 Unauthorized']){const reply=conversationRecovery(detail);expect(reply).toEqual({text:'Sign in first to continue. Nothing was sent or changed, and your conversation is kept.',retryable:true,signIn:true});}
+ // A detail that only mentions an account is not a sign-in failure.
+ expect(conversationRecovery('The account copy changed').signIn).toBeUndefined();
+});
