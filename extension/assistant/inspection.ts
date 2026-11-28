@@ -9,11 +9,14 @@ export async function resolveInspections(initial:AssistantPlan,context:PageConte
  active:()=>boolean;
  limit?:number;
 }){
- let plan=initial,current=context;const seen=new Set<string>();
+ let plan=initial,current=context;const seen=new Set<string>(),looked=new Set<string>();
  const assertActive=()=>{if(!options.active())throw new Error('Request canceled.');};
  for(let round=0;plan.status==='inspect'&&round<(options.limit??4);round++){
   assertActive();const refs=[...new Set(plan.candidates)];
   if(!refs.length)break;
+  // Asking again for elements it has already seen in full brings nothing new: go straight to a decision.
+  if(refs.every(ref=>looked.has(ref)))break;
+  refs.forEach(ref=>looked.add(ref));
   const inspected=await options.inspect(refs);assertActive();
   if(!inspected)return {plan,context:current,interrupted:true,exhausted:false};
   if(inspected.workflowId!==context.workflowId||inspected.stateId!==context.stateId)throw new Error('The page changed during inspection.');

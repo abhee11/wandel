@@ -86,7 +86,7 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
      }
      setProgress('Inspecting the relevant layout…');return context(refs.filter(ref=>!ref.startsWith('view:')),combined);
     },
-    replan:(expanded,note)=>planConversation(combined,talkContext(expanded),controller.signal,[...conversation.current.filter(turn=>turn.id!==userId),{role:'assistant',text:note,status:'sent'}],image,pageScreenshot,userId)
+    replan:(expanded,note)=>planConversation(combined,talkContext(expanded),controller.signal,conversation.current.filter(turn=>turn.id!==userId),image,pageScreenshot,userId,false,false,note)
    });
    {const inspected=await inspectPlan(plan,c,true);if(inspected.interrupted&&!refused)return {waiting};if(refused){plan=await refuse(refused,c);refused='';}else{plan=inspected.plan;c=inspected.context;spokenLine.current=plan.spoken||'';}}
    // One level deep: the thing the user means only appears once a control of the app is opened. Wandel opens it once, then plans again on what it shows.
@@ -177,7 +177,7 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
        const inspected=await resolveInspections(correction,afterContext!,{
         limit:2,active:stillHere,
         inspect:async refs=>{const expanded=await context(refs,correctionRequest);after=await capture(expanded);return expanded;},
-        replan:(expanded,note)=>planConversation(correctionRequest,expanded,controller.signal,[...conversation.current.filter(turn=>turn.id!==userId),{role:'assistant',text:note,status:'sent'}],image,after,userId)
+        replan:(expanded,note)=>planConversation(correctionRequest,expanded,controller.signal,conversation.current.filter(turn=>turn.id!==userId),image,after,userId,false,false,note)
        });
        correction=inspected.plan;afterContext=inspected.context;
        if(inspected.exhausted){verificationNote='The change is applied, but I could not resolve the remaining layout issue.';break;}
@@ -197,7 +197,7 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
         const redo=await resolveInspections(await planConversation(retryRequest,clean,controller.signal,conversation.current.filter(turn=>turn.id!==userId),image,shot,userId),clean,{
          limit:2,active:stillHere,
          inspect:async refs=>{const expanded=await context(refs,retryRequest);shot=await capture(expanded);return expanded;},
-         replan:(expanded,note)=>planConversation(retryRequest,expanded,controller.signal,[...conversation.current.filter(turn=>turn.id!==userId),{role:'assistant',text:note,status:'sent'}],image,shot,userId)
+         replan:(expanded,note)=>planConversation(retryRequest,expanded,controller.signal,conversation.current.filter(turn=>turn.id!==userId),image,shot,userId,false,false,note)
         });
         if(!stillHere())throw new Error('Request canceled.');
         if(redo.exhausted||redo.plan.status!=='edit'){verificationNote='I removed the first attempt because '+issue.replace(/\.?$/,'.')+' I couldn’t find a cleaner way to make the change, so the page is back to how it was.';reviewIssue='';lastVerdict='';break;}
