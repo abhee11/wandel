@@ -6,7 +6,7 @@ import {samePage,stateURL} from '../shared/liveNavigation';
 import {MAX_HOPS,carriedText,holdCarry,dropCarry,navigated} from './carry';
 import type {Command,Snapshot,Workflow} from '../shared/model';
 import type {PageContext,AssistantPlan} from './schema';
-import type {planConversation as PlanConversation,verifyConversation as VerifyConversation} from './client';
+import {reportFailure,type planConversation as PlanConversation,type verifyConversation as VerifyConversation} from './client';
 type Ref<T>={current:T};
 /** Execution and review share the plan's intended visibility: content that only a click or hover shows is meant to be absent from AFTER. */
 export function revealNote(plan:AssistantPlan){
@@ -122,7 +122,8 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
     if(plan.status==='inspect'||plan.status==='open'&&opened===1)plan=await refuse(`Wandel already opened “${name}” for this request and can’t open or inspect anything else in this step.`,c);
     }
    }
-   if(plan.status==='open'||plan.status==='inspect'){answer(plan.question||plan.message);return {waiting};}
+   // The AI's next step ("I'll open…") is not an answer: say plainly that Wandel stopped and why.
+   if(plan.status==='open'||plan.status==='inspect'){const name=(c.elements.find(element=>element.ref===plan.candidates[0])?.name||'').slice(0,60);answer(plan.question?.trim()||`I couldn’t finish this in one step${name?`: I’d need to open “${name}” too`:''}, so nothing changed. Open it yourself and ask again, or try it in smaller steps.`);return {waiting};}
    if(plan.status==='watch'){if(plan.candidates.length)await bridge.send({type:'assistantCandidates',refs:plan.candidates});watchRequest.current={text:value,id:userId};await bridge.send({type:'watch'});answer(plan.question||'Click it once in the page and I’ll watch what opens, then build it.');return {waiting};}
    if(request!==epoch.current||origin!==scopeRef.current)return {waiting};
    if(plan.status==='answer'){await remember(plan);
@@ -213,7 +214,17 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
        verificationNote='The change is applied, but I could not finish correcting its layout.';break;
       }
      }
-    },refresh:async()=>{const fresh=await context(undefined,combined);pageScreenshot=await capture(fresh);return fresh;},inspect:(refs)=>context(refs,combined),replan:(feedback,current)=>planConversation(combined,current,controller.signal,[...conversation.current.filter(turn=>turn.id!==userId),{role:'assistant',text:'The last proposed edit was not applied or its preview was fully rolled back. Repair only the current request; inspect or ask a concise clarification when the target is genuinely ambiguous. '+feedback,status:'failed'}],image,pageScreenshot,userId,true),active:stillHere,repairing:()=>setProgress('Checking a safer way to apply your request…')});}
+    },refresh:async()=>{const fresh=await context(undefined,combined);pageScreenshot=await capture(fresh);return fresh;},inspect:(refs)=>context(refs,combined),replan:(feedback,current)=>planConversation(combined,current,controller.signal,[...conversation.current.filter(turn=>turn.id!==userId),{role:'assistant',text:'The last proposed edit was not applied or its preview was fully rolled back. Repair only the current request; inspect or ask a concise clarification when the target is genuinely ambiguous. '+feedback,status:'failed'}],image,pageScreenshot,userId,true),active:stillHere,repairing:()=>setProgress('Checking a safer way to apply your request…'),
+     failed:message=>reportFailure({detail:('Apply failed: '+message).slice(0,600),instruction:combined.slice(0,400),plan:lastPlan.current.slice(0,400),page:(workflow().route||'').slice(0,300),applied:false}),
+     open:async ref=>{
+      const name=(c.elements.find(element=>element.ref===ref)?.name||'it').slice(0,60);setProgress(`Opening “${name}” again…`);
+      try{await bridge.send({type:'openControl',ref});}catch(error){const message=error instanceof Error?error.message:'';
+       // It was already confirmed once for this request if it got this far; a real-data click still asks.
+       if(!message.startsWith('CONFIRM:')||!confirm(`This will really click “${message.slice(8)}” in the app again. Click it?`))return null;
+       try{await bridge.send({type:'openControl',ref,confirmed:true});}catch{return null;}}
+      await new Promise(resolve=>setTimeout(resolve,800));if(!stillHere())return null;
+      const fresh=await context(undefined,combined);pageScreenshot=await capture(fresh);return fresh;
+     }});}
    // The review still has a concern after one correction. Keep the change (the user can see it and may well want it),
    // say what looks off, and leave undo to them rather than reverting without asking.
    if(lastVerdict==='revise'&&reviewIssue&&appliedSteps&&request===epoch.current){

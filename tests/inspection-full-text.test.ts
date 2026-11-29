@@ -19,7 +19,7 @@ it('gives an element the AI asked to look at its visible words, up to 300 charac
 });
 
 it('decides at once when the AI asks again for elements it has already looked at',async()=>{
- const inspect=vi.fn(async()=>({elements:[],stateId:'s',workflowId:'w'} as any)),replan=vi.fn(async()=>response('inspect','Checking the full text.',[],['a','b']));
+ const inspect=vi.fn(async()=>({elements:[],stateId:'s',workflowId:'w'} as any)),replan=vi.fn(async(_c:unknown,_note:string)=>response('inspect','Checking the full text.',[],['a','b']));
  const result=await resolveInspections(response('inspect','Checking.',[],['a','b']),{elements:[],stateId:'s',workflowId:'w'} as any,{inspect,replan,active:()=>true});
  expect(inspect).toHaveBeenCalledTimes(1);
  // One replan with what it found, one asking for a decision; then a plain answer instead of a loop.
