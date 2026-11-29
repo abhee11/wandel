@@ -73,7 +73,10 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
     inspect:async refs=>{
      const screen=refs.map(ref=>ref.startsWith('view:')?current.views.find(view=>view.id===ref.slice(5)):undefined).find(Boolean);
      if(screen&&screen.id!==current.stateId){
-      const target=stateURL(workflow(),screen.id),here=stateURL(workflow(),current.stateId);
+      // The panel's copy of the flow can lag behind a step that just added screens (a confirmation, a modal), so ask the page.
+      const latest=await bridge.send({type:'snapshot'}).then(s=>s.workflow).catch(()=>workflow());
+      if(!latest.states.some(state=>state.id===screen.id)){refused=`it asked to look at the “${screen.title}” screen, which isn’t in this flow any more.`;return null;}
+      const target=stateURL(latest,screen.id),here=stateURL(latest,current.stateId);
       // Another screen of the same app (another activity, another tab of the app) is reachable: Wandel goes there and carries on.
       const reachable=(()=>{try{return new URL(target).origin===new URL(here).origin;}catch{return false;}})();
       if(!allowNavigation){refused=`it asked to look at the “${screen.title}” screen, but Wandel already moved once in this step.`;return null;}
