@@ -172,7 +172,7 @@
 /* One top row, the conversation, the chat box, one row of work actions. */
 .dx-panel>.dx-project{padding:6px 14px;border-bottom:1px solid #eceef3;position:relative;z-index:5}
 .dx-panel .dx-name{margin:0;align-items:center}
-.dx-unsaved-dot{width:7px;height:7px;border-radius:50%;background:#5b5bd6;flex-shrink:0}
+.dx-unsaved-dot{width:7px;height:7px;border-radius:50%;background:#5b5bd6;flex-shrink:0}.dx-discard-changes{flex-shrink:0;border:0;background:transparent;color:#a33d4e;font-size:11px!important;padding:2px 4px;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}.dx-discard-changes:hover:not(:disabled){color:#7d2433}
 .dx-more{position:relative}
 .dx-more-menu{position:absolute;right:0;top:calc(100% + 6px);min-width:170px;padding:4px;background:white;border:1px solid #e0e2ea;border-radius:10px;box-shadow:0 8px 24px #222b3b1f;display:flex;flex-direction:column;z-index:20}
 .dx-more-menu button{display:flex;justify-content:space-between;gap:12px;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#353b49;font-size:12px;text-align:left;cursor:pointer}

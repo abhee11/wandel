@@ -34,3 +34,19 @@ it('ignores host-style key events without a key in the panel shortcut listeners'
  try{send.mockClear();for(const ctrlKey of [false,true])for(const key of [undefined,null,42,'']){const event=new Event('keydown',{bubbles:true,cancelable:true});Object.defineProperties(event,{key:{value:key},ctrlKey:{value:ctrlKey}});await act(async()=>{window.dispatchEvent(event);});expect(event.defaultPrevented).toBe(false);}expect(errors).toEqual([]);expect(send).not.toHaveBeenCalled();
  }finally{window.removeEventListener('error',capture);}
 });
+
+it('offers Discard changes beside the unsaved mark, going back to the last saved version or the original page',async()=>{
+ send.mockImplementation(async()=>s);
+ s={...s,dirty:false};await mount();expect(button('Discard changes')).toBeUndefined();
+ // A flow saved as v2, with edits since: Discard goes back to v2.
+ await act(async()=>notify({...s,dirty:true,currentVersion:2,versions:[{number:1,savedAt:'',workflow:s.workflow},{number:2,savedAt:'',workflow:s.workflow}]} as Snapshot));
+ await act(async()=>button('Discard changes').click());expect(el.textContent).toContain('last saved version');
+ await act(async()=>button('Keep working').click());expect(send).not.toHaveBeenCalledWith(expect.objectContaining({type:'restore'}));
+ await act(async()=>button('Discard changes').click());await act(async()=>[...el.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent==='Discard changes')!.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+ expect(send).toHaveBeenCalledWith({type:'restore',version:2});
+ // Never saved: every change on the page is removed, and Undo can bring them back.
+ await act(async()=>notify({...s,dirty:true,currentVersion:0,versions:[]} as Snapshot));
+ await act(async()=>button('Discard changes').click());expect(el.textContent).toContain('Undo brings the changes back');
+ await act(async()=>[...el.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent==='Discard changes')!.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+ expect(send).toHaveBeenCalledWith({type:'reset'});
+});
