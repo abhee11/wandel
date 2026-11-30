@@ -39,7 +39,7 @@ it('offers Discard changes beside the unsaved mark, going back to the last saved
  send.mockImplementation(async()=>s);
  s={...s,dirty:false};await mount();expect(button('Discard changes')).toBeUndefined();
  // A flow saved as v2, with edits since: Discard goes back to v2.
- await act(async()=>notify({...s,dirty:true,currentVersion:2,versions:[{number:1,savedAt:'',workflow:s.workflow},{number:2,savedAt:'',workflow:s.workflow}]} as Snapshot));
+ await act(async()=>notify({...s,dirty:true,currentVersion:2,versions:[{number:1,savedAt:'',name:'v1'},{number:2,savedAt:'',name:'v2'}]} as Snapshot));
  await act(async()=>button('Discard changes').click());expect(el.textContent).toContain('last saved version');
  await act(async()=>button('Keep working').click());expect(send).not.toHaveBeenCalledWith(expect.objectContaining({type:'restore'}));
  await act(async()=>button('Discard changes').click());await act(async()=>[...el.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent==='Discard changes')!.dispatchEvent(new MouseEvent('click',{bubbles:true})));

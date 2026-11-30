@@ -80,7 +80,9 @@ const onMessage=(message:any,_sender:chrome.runtime.MessageSender,reply:(value:u
   const respond=(value:unknown)=>replySafely(reply,value);
   if(message.type==='WANDEL_BROWSER_SESSION'&&_sender.id===chrome.runtime.id){browserControls.show();respond({ok:true});return;}
   if(message.type==='WANDEL_INLINE_OPEN'&&_sender.id===chrome.runtime.id){session.clearChatFocus();floatingPanel.wholePage(message.tabId);respond({ok:true});return;}
-  if(message.type==='WANDEL_INLINE_CAPTURE'&&_sender.id===chrome.runtime.id){floatingPanel.captureHidden(!!message.hidden);respond({ok:true});return;}
+  // The screenshot is taken as soon as this replies, so hiding the panel replies only once the page has been drawn without it.
+  // Replying at once let the AI see Wandel's own panel and review it as part of the app ("cut off", "overlapping panel").
+  if(message.type==='WANDEL_INLINE_CAPTURE'&&_sender.id===chrome.runtime.id){floatingPanel.captureHidden(!!message.hidden);if(!message.hidden){respond({ok:true});return;}let done=false;const finish=()=>{if(!done){done=true;respond({ok:true});}};requestAnimationFrame(()=>requestAnimationFrame(finish));setTimeout(finish,250);return true;}
   if(message.type==='DX_NAVIGATED'){void ready.then(()=>{if(channel.available())return session.navigate(new URL(location.href));}).catch(ignore);return;}
   if(message.type==='WANDEL_CAPTURE_SCREEN'){void ready.then(()=>{if(channel.available())respond({screen:captureScreen()});}).catch(error=>respond({error:error.message}));return true;}
   if(message.type==='WANDEL_COPY_PICK'&&_sender.id===chrome.runtime.id){void pickElement().then(respond);return true;}
