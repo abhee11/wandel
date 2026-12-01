@@ -38,8 +38,9 @@ it('ignores host-style key events without a key in the panel shortcut listeners'
 it('offers Discard changes beside the unsaved mark, going back to the last saved version or the original page',async()=>{
  send.mockImplementation(async()=>s);
  s={...s,dirty:false};await mount();expect(button('Discard changes')).toBeUndefined();
- // The ⋮ menu always lists it, greyed out while nothing is unsaved.
- await act(async()=>button('⋮').click());expect(button('Discard changes').disabled).toBe(true);await act(async()=>button('⋮').click());
+ // With nothing unsaved, the ⋮ menu's Discard changes is a clean start: empty chat, page as it was.
+ await act(async()=>button('⋮').click());await act(async()=>button('Discard changes').click());expect(el.textContent).toContain('Start fresh?');
+ await act(async()=>button('Start fresh').click());expect(send).toHaveBeenCalledWith({type:'new',discard:true});send.mockClear();
  // A flow saved as v2, with edits since: Discard goes back to v2.
  await act(async()=>notify({...s,dirty:true,currentVersion:2,versions:[{number:1,savedAt:'',name:'v1'},{number:2,savedAt:'',name:'v2'}]} as Snapshot));
  await act(async()=>button('Discard changes').click());expect(el.textContent).toContain('last saved version');
