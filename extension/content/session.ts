@@ -879,6 +879,9 @@ export class Session {
       this.cancelDrag();this.dragging=false;
       const next=clone(this.workflow);next.states=[{id:next.entry,title:'Existing application',parent:null,view:'base',operations:[]}];next.edges=[];delete next.assistantMemory;
       this.selected=null;this.replay=false;this.picking=true;this.visits=[];this.commit(next,next.entry);
+      // A flow that was never saved and now holds no changes has nothing left to save (Discard changes, then the dot and
+      // Discard button stayed, so it looked as if nothing happened). Undo still brings the changes back.
+      if(!this.record?.versions.length)this.dirty=false;
     }
     else if(c.type==='prompt'||c.type==='text') {
       const generatedPlan=c.type==='prompt'?(choicePlan(c.prompt)||c.plan):undefined;
