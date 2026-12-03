@@ -14,8 +14,15 @@ export const copiedElement=()=>held;
 /** Keeps an element on the clipboard: its look and text only. Private parts (passwords, payment fields) are refused. */
 export async function holdCopy(el:HTMLElement,label?:string){
  if(sensitive(el)||el.querySelector('input[type=password],[autocomplete^="cc-"]'))throw new Error('That part of the page is private, so Wandel won’t copy it.');
- const value:CopiedElement={copy:captureCopy(el),label:(label||el.getAttribute('aria-label')||el.textContent||'Element').replace(/\s+/g,' ').trim().slice(0,60)||'Element',from:location.hostname};
+ const value:CopiedElement={copy:captureCopy(el),label:copyLabel(el,label),from:location.hostname};
  held=value;await storage()?.local.set({[storageKey]:value});return value;
+}
+/** A readable name for a copied element: its heading if it has one, else its visible text with line breaks kept as spaces
+ * ("Takeaways", not "TakeawaysLast updated at 8:16…"). */
+export function copyLabel(el:HTMLElement,label?:string){
+ const heading=el.querySelector('h1,h2,h3,h4,h5,h6,[role=heading]')?.textContent;
+ const text=label||el.getAttribute('aria-label')||heading||(el.innerText===undefined?el.textContent:el.innerText)||'Element';
+ return text.replace(/\s+/g,' ').trim().slice(0,60)||'Element';
 }
 const ours=(node:Element)=>!!node.closest('[data-dx-ignore],[data-dx-owned]');
 /** What a click most likely means: the smallest thing around it big enough to be a component. */
@@ -41,7 +48,7 @@ export function pickElement():Promise<{ok?:true;canceled?:true;error?:string}>{
    stop(event);const el=current;if(!(el instanceof HTMLElement))return;
    if(sensitive(el)||el.querySelector('input[type=password],[autocomplete^="cc-"]')){finish({error:'That part of the page is private, so Wandel won’t copy it.'});return;}
    try{
-    const value:CopiedElement={copy:captureCopy(el),label:(el.getAttribute('aria-label')||el.textContent||'Element').replace(/\s+/g,' ').trim().slice(0,60)||'Element',from:location.hostname};
+    const value:CopiedElement={copy:captureCopy(el),label:copyLabel(el),from:location.hostname};
     void storage()?.local.set({[storageKey]:value}).then(()=>finish({ok:true})).catch(()=>finish({error:'Wandel couldn’t keep that element.'}));
    }catch(error){finish({error:error instanceof Error?error.message:'That element can’t be copied.'});}
   };

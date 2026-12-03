@@ -11,6 +11,6 @@ it('assistantCopy puts the element on Wandel\'s clipboard without changing the p
  const ref=c.elements.find(e=>e.tag==='section')!.ref;
  const before=document.querySelector('main')!.innerHTML;
  await s.dispatch({type:'assistantCopy',ref});
- expect(copiedElement()?.label).toBe('CardBody text hereGo');expect(copiedElement()?.copy[0].tag).toBe('section');expect(m.has('wandelCopiedElement')).toBe(true);
+ expect(copiedElement()?.label).toBe('Card');expect(copiedElement()?.copy[0].tag).toBe('section');expect(m.has('wandelCopiedElement')).toBe(true);
  expect(document.querySelector('main')!.innerHTML).toBe(before);s.destroy();
 });

@@ -40,7 +40,10 @@ it('offers Discard changes beside the unsaved mark, going back to the last saved
  s={...s,dirty:false};await mount();expect(button('Discard changes')).toBeUndefined();
  // With nothing unsaved, the ⋮ menu's Discard changes is a clean start: empty chat, page as it was.
  await act(async()=>button('⋮').click());await act(async()=>button('Discard changes').click());expect(el.textContent).toContain('Start fresh?');
- await act(async()=>button('Start fresh').click());expect(send).toHaveBeenCalledWith({type:'new',discard:true});send.mockClear();
+ const remove=vi.fn(async()=>{});(globalThis as any).chrome.storage.local.remove=remove;
+ await act(async()=>button('Start fresh').click());expect(send).toHaveBeenCalledWith({type:'new',discard:true});
+ // A fresh start also empties Wandel's clipboard, so no card copied earlier is left waiting to be placed.
+ expect(remove).toHaveBeenCalledWith('wandelCopiedElement');send.mockClear();
  // A flow saved as v2, with edits since: Discard goes back to v2.
  await act(async()=>notify({...s,dirty:true,currentVersion:2,versions:[{number:1,savedAt:'',name:'v1'},{number:2,savedAt:'',name:'v2'}]} as Snapshot));
  await act(async()=>button('Discard changes').click());expect(el.textContent).toContain('last saved version');

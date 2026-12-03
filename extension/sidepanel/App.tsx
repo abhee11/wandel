@@ -87,7 +87,8 @@ export function App({bridge,demo=false,demoAccount=null}:{bridge:Bridge;demo?:bo
   },[s,busy,saving]);
 
   // Start new: saved versions stay in the library; a never-saved flow is deleted with its chat.
-  function startNew(justSaved=false){setTab('build');setAssistantOpen(true);if(!justSaved&&s&&!s.versions.length)rememberConversation(s.workflow.id,[]);void run({type:'new',discard:true},'New session started. The page is back to how it was.');}
+  // A new session starts clean, so Wandel's clipboard (an element copied for pasting) is emptied too.
+  function startNew(justSaved=false){setTab('build');setAssistantOpen(true);void chrome.storage?.local.remove('wandelCopiedElement').catch(()=>{});if(!justSaved&&s&&!s.versions.length)rememberConversation(s.workflow.id,[]);void run({type:'new',discard:true},'New session started. The page is back to how it was.');}
   async function run(c:Command,success?:string){if(c.type==='edit'){setAssistantOpen(false);setIntent('edit');}setBusy(true);setError('');setNotice('');try{const next=await bridge.send(c);setS(next);if(success)setNotice(success);return next;}catch(e){setError(e instanceof Error?e.message:'Something went wrong.');}finally{setBusy(false);}}
   // Enter normal page interaction when the chat opens or a page first connects.
   // Mode changes alone must not re-run this: Edit remains an explicit choice.

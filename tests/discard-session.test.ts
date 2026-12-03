@@ -4,6 +4,7 @@ import {it,expect,beforeEach,afterEach} from 'vitest';
 import {Session} from '../extension/content/session';
 import {Repository,BrowserStorage} from '../extension/storage/store';
 import {response,action} from '../extension/assistant/schema';
+import {copyLabel} from '../extension/content/tabClipboard';
 let session:Session,rect:typeof Element.prototype.getBoundingClientRect;
 beforeEach(async()=>{
  rect=Element.prototype.getBoundingClientRect;Element.prototype.getBoundingClientRect=function(){return {x:0,y:0,top:0,left:0,right:120,bottom:40,width:120,height:40,toJSON(){}} as DOMRect;};
@@ -34,4 +35,10 @@ it('discards back to the last saved version',async()=>{
 it('starts fresh',async()=>{
  await rename('Weekly Review');await session.dispatch({type:'new',discard:true});
  expect(heading()).not.toContain('Weekly Review');
+});
+
+it('names a copied card by its heading, not its run-together text',()=>{
+ const card=document.createElement('section');card.innerHTML='<h3>Takeaways</h3><small>Last updated at 8:16 on Nov 10, 2026</small><p>Here’s what I got</p>';
+ expect(copyLabel(card)).toBe('Takeaways');
+ const plain=document.createElement('div');plain.innerHTML='<span>Due</span>\n<span>Friday</span>';expect(copyLabel(plain)).toBe('Due Friday');
 });
