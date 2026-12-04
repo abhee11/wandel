@@ -1,4 +1,4 @@
-import {holdCopy} from './tabClipboard';
+import {holdCopy,clearCopy} from './tabClipboard';
 import {showSharedNotice,clearSharedNotice,signInPage,sharedLeftKey} from './sharedNotice';
 import type {SharedWait} from '../shared/liveNavigation';
 import {collectEvidence} from './designEvidence';
@@ -596,7 +596,7 @@ export class Session {
     if(c.type==='publicSnapshot'){
       // The copy is the page itself; the prototype's own changes run on top of it when viewed.
       const showing=this.previewOriginal;this.previewOriginal=true;this.render(true);
-      try{return {...this.snapshot(),publicSnapshot:publicSnapshot(document,this.workflow,this.renderer.owned,c.mask,this.url.href)};}
+      try{return {...this.snapshot(),publicSnapshot:publicSnapshot(document,this.workflow,this.renderer.owned,c.mask,this.url.href,this.stateId)};}
       finally{this.previewOriginal=showing;this.render(true);}
     }
     if(editing.includes(c.type)&&this.replay)throw new Error('Return to Edit to change the workflow.');
@@ -629,6 +629,7 @@ export class Session {
       if(c.type==='assistantApply')this.enabled=true;
       this.assistant??=new AssistantController(this.root,this.renderer.owned);
       if(c.type==='assistantContext'&&c.chat&&!this.assistantUsed){this.assistantUsed=true;if(!this.record)await this.checkpoint();else await this.rememberLivePosition();}
+      if(c.type==='assistantClearCopy'){await clearCopy();return this.snapshot();}
       if(c.type==='assistantCopy'){
         // Puts an element the AI found on Wandel's clipboard, the same one a user's "Copy from page" fills, so it can be
         // pasted on another screen or tab. Nothing on the page changes.

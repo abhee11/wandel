@@ -1,5 +1,6 @@
 import {resolve,atStructure} from './locator';
 import type {Locator,Workflow} from '../shared/model';
+import {visibleNodeIds} from '../prototype/engine';
 /** A public, no-install view of a prototype: a sanitized copy of the page, for Wandel's player to run on. It carries no scripts, entered values, links or handlers. */
 export const MAX_SNAPSHOT_BYTES=6*1024*1024;
 const words=['a','to','the','text','short','sample','preview','example','prototype','placeholder'];
@@ -51,9 +52,26 @@ function sanitize(root:Element,origin:string,mask:boolean){
 }
 export type PublicSnapshot={html:string;workflow:Workflow;masked:boolean;skippedScreens:number;bytes:number};
 /** Call with the prototype's own changes off, so the copy is the page they apply to. */
-export function publicSnapshot(doc:Document,workflow:Workflow,owned:Map<string,HTMLElement>,mask:boolean,pageURL:string):PublicSnapshot{
+/** The flow as seen from the page it is shared from. A link always starts on its flow's first screen, but the page copy is
+ * the page the person is on; when that is another real page of the app (another activity), the link starts there instead,
+ * with that page's screens. Otherwise the first screen's edits found nothing to land on and the link showed the page unchanged. */
+export function fromPage(workflow:Workflow,pageURL:string,stateId?:string):Workflow{
+ const byId=new Map(workflow.states.map(state=>[state.id,state]));
+ let root:string|undefined;
+ for(let id=stateId;id;id=byId.get(id)?.parent||undefined)if(byId.get(id)?.liveURL===pageURL){root=id;break;}
+ root??=workflow.states.find(state=>state.liveURL===pageURL)?.id;
+ if(!root||root===workflow.entry)return workflow;
+ const kept=new Set([root]);let grew=true;
+ while(grew){grew=false;for(const state of workflow.states)if(state.parent&&kept.has(state.parent)&&!kept.has(state.id)){kept.add(state.id);grew=true;}}
+ const page=new URL(pageURL);
+ const next:Workflow={...structuredClone(workflow),entry:root,route:page.pathname+page.search+page.hash,states:structuredClone(workflow.states.filter(state=>kept.has(state.id))),edges:[]};
+ next.states.find(state=>state.id===root)!.parent=null;
+ next.edges=structuredClone(workflow.edges.filter(edge=>kept.has(edge.from)&&kept.has(edge.to)&&(!edge.otherwise||kept.has(edge.otherwise))&&visibleNodeIds(next,edge.from).has(edge.source)));
+ return next;
+}
+export function publicSnapshot(doc:Document,workflow:Workflow,owned:Map<string,HTMLElement>,mask:boolean,pageURL:string,stateId?:string):PublicSnapshot{
  // References are rewritten to stamped identities, so edits still land when the page's words are masked.
- const published=structuredClone(workflow),stamped=new Map<HTMLElement,string|null>();let count=0;
+ const published=structuredClone(fromPage(workflow,pageURL,stateId)),stamped=new Map<HTMLElement,string|null>();let count=0;
  eachLocator(published,locator=>{
   if(locator.owned)return;
   const node=resolve(locator,doc.body,owned)||atStructure(locator,doc.body);if(!node)return;
@@ -91,6 +109,7 @@ export function publicSnapshot(doc:Document,workflow:Workflow,owned:Map<string,H
  }
  const bytes=new TextEncoder().encode(html).length+JSON.stringify(published).length;
  if(bytes>MAX_SNAPSHOT_BYTES)throw new Error('This page is too large to publish. Hide large sections first.');
- const skippedScreens=workflow.states.filter(state=>state.liveURL&&state.liveURL!==pageURL).length;
+ // Screens on other pages of the app can't open in a frozen copy of this one: those left out, and those still listed.
+ const skippedScreens=workflow.states.length-published.states.length+published.states.filter(state=>state.liveURL&&state.liveURL!==pageURL).length;
  return {html,workflow:published,masked:mask,skippedScreens,bytes};
 }

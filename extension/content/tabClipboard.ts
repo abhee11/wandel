@@ -2,7 +2,10 @@ import {captureCopy} from './duplicate';
 import {sensitive} from '../assistant/privacy';
 import type {CopyNode} from '../shared/model';
 /** An element the user picked in one tab, ready to place in another. Only its look and text come along: never the site's code, form values or data. */
-export interface CopiedElement{copy:CopyNode[];label:string;from:string}
+export interface CopiedElement{copy:CopyNode[];label:string;from:string;at?:number}
+/** A copy left unused this long is forgotten: it was a one-off move, not something to carry around. */
+export const COPY_TTL=60*60*1000;
+export const fresh=(value:CopiedElement|null|undefined)=>!!value&&typeof value.at==='number'&&Date.now()-value.at<COPY_TTL;
 const storageKey='wandelCopiedElement';
 let held:CopiedElement|null=null;
 const storage=()=>{try{return typeof chrome==='undefined'?undefined:chrome.storage;}catch{return undefined;}};
@@ -10,11 +13,13 @@ try{
  void storage()?.local.get(storageKey).then(saved=>{held=saved[storageKey]||null;}).catch(()=>{});
  storage()?.onChanged.addListener((changes,area)=>{if(area==='local'&&changes[storageKey])held=changes[storageKey].newValue||null;});
 }catch{/* no extension storage here */}
-export const copiedElement=()=>held;
+export const copiedElement=()=>fresh(held)?held:null;
+/** Empties the clipboard (after the copy was pasted). */
+export async function clearCopy(){held=null;await storage()?.local.remove(storageKey);}
 /** Keeps an element on the clipboard: its look and text only. Private parts (passwords, payment fields) are refused. */
 export async function holdCopy(el:HTMLElement,label?:string){
  if(sensitive(el)||el.querySelector('input[type=password],[autocomplete^="cc-"]'))throw new Error('That part of the page is private, so Wandel won’t copy it.');
- const value:CopiedElement={copy:captureCopy(el),label:copyLabel(el,label),from:location.hostname};
+ const value:CopiedElement={copy:captureCopy(el),label:copyLabel(el,label),from:location.hostname,at:Date.now()};
  held=value;await storage()?.local.set({[storageKey]:value});return value;
 }
 /** A readable name for a copied element: its heading if it has one, else its visible text with line breaks kept as spaces
@@ -48,7 +53,7 @@ export function pickElement():Promise<{ok?:true;canceled?:true;error?:string}>{
    stop(event);const el=current;if(!(el instanceof HTMLElement))return;
    if(sensitive(el)||el.querySelector('input[type=password],[autocomplete^="cc-"]')){finish({error:'That part of the page is private, so Wandel won’t copy it.'});return;}
    try{
-    const value:CopiedElement={copy:captureCopy(el),label:copyLabel(el),from:location.hostname};
+    const value:CopiedElement={copy:captureCopy(el),label:copyLabel(el),from:location.hostname,at:Date.now()};
     void storage()?.local.set({[storageKey]:value}).then(()=>finish({ok:true})).catch(()=>finish({error:'Wandel couldn’t keep that element.'}));
    }catch(error){finish({error:error instanceof Error?error.message:'That element can’t be copied.'});}
   };

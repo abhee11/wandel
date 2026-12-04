@@ -131,6 +131,7 @@ export type Command =
  | {type:'revealChange'}
  | {type:'openControl';ref:string;confirmed?:boolean}
  | {type:'assistantCopy';ref:string}
+ | {type:'assistantClearCopy'}
  | {type:'watch'}
  | {type:'watchClear'}
  | {type:'copyPrompt';prompt:string;context?:{workflowId:string;stateId:string;selection:string}}
