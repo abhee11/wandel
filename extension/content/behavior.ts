@@ -1,7 +1,13 @@
 import {remoteCss} from './customMarkup';
 import {appToastLook} from './appToast';
 /** General prototype behavior: when something happens on one element, show, hide, toggle, relabel or restyle others. Every change is reversible from a snapshot. */
-export type Effect={action:'show'|'hide'|'toggle'|'text'|'style'|'choose'|'toast';el:HTMLElement;value?:string;seconds?:number;look?:Record<string,string>};
+export type Effect={action:'show'|'hide'|'toggle'|'text'|'style'|'choose'|'toast'|'flip';el:HTMLElement;value?:string;seconds?:number;look?:Record<string,string>;of?:HTMLElement[]};
+/** In a text effect, the element's own wording as it was before Wandel changed it. */
+export const ORIGINAL='{original}';
+/** Collapsed and expanded forms of the arrows and signs a disclosure trigger commonly shows. */
+const flips:Record<string,string>={'▾':'▴','▴':'▾','▼':'▲','▲':'▼','▸':'▾','►':'▼','▶':'▼','›':'⌄','⌄':'⌃','⌃':'⌄','∨':'∧','∧':'∨','+':'−','−':'+','⊕':'⊖','⊖':'⊕',expand_more:'expand_less',expand_less:'expand_more',keyboard_arrow_down:'keyboard_arrow_up',keyboard_arrow_up:'keyboard_arrow_down',chevron_right:'expand_more',add:'remove',remove:'add'};
+const words=/^[a-z_]+$/;
+const squash=(text:string)=>text.replace(/\s+/g,' ').trim();
 /** One copied option of a pick-one group, with the original option it was copied from. */
 export interface ChoiceMember{original:HTMLElement;item:HTMLElement;carrier:HTMLElement;text:string;originalText:string;background:string;labels:HTMLElement[];container?:HTMLElement}
 interface ChoiceGroup{original:HTMLElement;members:ChoiceMember[];background:string;originalText:string;labels:HTMLElement[];container?:HTMLElement}
@@ -55,7 +61,7 @@ export class Behaviors{
  }
  private clearToast(){clearTimeout(this.toastTimer);this.toastNode?.remove();this.toastNode=null;}private cleanups:(()=>void)[]=[];
  /** Keeps an element's inline style and text as they were before the first behavior touched it. */
- private remember(el:HTMLElement){if(!this.snapshots.has(el)){const texts:[Text,string][]=[];const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);for(let n=walk.nextNode();n;n=walk.nextNode())texts.push([n as Text,(n as Text).data]);this.snapshots.set(el,{css:el.getAttribute('style')||'',texts,attrs:['aria-selected','aria-checked','aria-label','role'].map(key=>[key,el.getAttribute(key)])});}}
+ private remember(el:HTMLElement){if(!this.snapshots.has(el)){const texts:[Text,string][]=[];const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);for(let n=walk.nextNode();n;n=walk.nextNode())texts.push([n as Text,(n as Text).data]);this.snapshots.set(el,{css:el.getAttribute('style')||'',texts,attrs:['aria-selected','aria-checked','aria-label','aria-expanded','role'].map(key=>[key,el.getAttribute(key)])});}}
  private hidden(el:HTMLElement){return getComputedStyle(el).display==='none';}
  private show(el:HTMLElement){el.style.removeProperty('display');if(this.hidden(el))el.style.setProperty('display',/^(span|a|strong|em|b|i|small|label)$/i.test(el.tagName)?'inline':'block','important');}
  /** Receives the elements a behavior just brought on screen, so they are checked once visible. */
@@ -70,8 +76,11 @@ export class Behaviors{
    else if(effect.action==='text'){
     // Several labels separated by | take turns: "Show items ▾|Hide items ▴".
     const labels=(effect.value||'').split('|').map(label=>label.trim()).filter(Boolean);if(!labels.length)return;
-    const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let node:Text|null=null;for(let n=walk.nextNode();n;n=walk.nextNode())if((n as Text).data.trim()){node=n as Text;break;}
-    const current=(node?.data||'').trim(),next=labels[(labels.indexOf(current)+1)%labels.length];if(node)node.data=node.data.replace(current,next);else el.append(document.createTextNode(next));
+    // {original} stands for the element's own wording, so a summary can expand back to all of it.
+    if(labels.includes(ORIGINAL)){const shown=this.isOriginal(el)?ORIGINAL:squash(el.textContent||''),at=labels.findIndex(label=>label===shown||squash(label)===shown);this.setWording(el,labels[(at+1)%labels.length]);}
+    else{const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let node:Text|null=null;for(let n=walk.nextNode();n;n=walk.nextNode())if((n as Text).data.trim()){node=n as Text;break;}
+    const current=(node?.data||'').trim(),next=labels[(labels.indexOf(current)+1)%labels.length];if(node)node.data=node.data.replace(current,next);else el.append(document.createTextNode(next));}
+   }else if(effect.action==='flip'){this.flip(el,effect.of||[]);
    }else if(effect.action==='choose'){this.choose(effect.value||'',el);
    }else if(effect.action==='style'){
     const id=key+':'+index,on=!this.styled.get(id),pairs=safeDeclarations(effect.value||'');this.styled.set(id,on);
@@ -91,7 +100,13 @@ export class Behaviors{
   // A page re-render applies operations again; a behavior registers once until the next reset, so a list the user expanded stays expanded.
   if(this.keys.has(key))return;this.keys.add(key);
   if(event==='load'){this.run(effects,key);return;}
-  if(event==='click'){const list=this.click.get(source)||[];list.push({effects,key,...(when?{when}:{})});this.click.set(source,list);this.remember(source);source.style.setProperty('cursor','pointer');return;}
+  if(event==='click'){
+   // A summary with {original} starts as its first wording; each click moves to the next.
+   for(const effect of effects)if(effect.action==='text'){const labels=(effect.value||'').split('|').map(label=>label.trim()).filter(Boolean);if(labels.includes(ORIGINAL)&&labels[0]!==ORIGINAL&&effect.el.isConnected){this.remember(effect.el);this.setWording(effect.el,labels[0]);}}
+   // A trigger that opens and closes something shows which: its arrow or sign follows, unless the plan already changes the trigger itself.
+   const shown=effects.filter(e=>['toggle','show','hide'].includes(e.action)).map(e=>e.el);
+   if(shown.length&&!effects.some(e=>(e.action==='text'||e.action==='style')&&(e.el===source||source.contains(e.el))))effects=[...effects,{action:'flip',el:source,of:shown}];
+   const list=this.click.get(source)||[];list.push({effects,key,...(when?{when}:{})});this.click.set(source,list);this.remember(source);source.style.setProperty('cursor','pointer');return;}
   const enter=()=>this.run(effects.map(e=>e.action==='toggle'?{...e,action:'show' as const}:e),key),leave=()=>{for(const e of effects)this.restore(e.el);this.styled.delete(key+':0');};
   source.addEventListener('pointerenter',enter);source.addEventListener('pointerleave',leave);this.cleanups.push(()=>{source.removeEventListener('pointerenter',enter);source.removeEventListener('pointerleave',leave);});
  }
@@ -137,8 +152,38 @@ export class Behaviors{
   for(const member of entry.members)paint(member.item,member.carrier,member.text);
   this.choiceTitle(group,entry.labels);
  }
+ /** Whether an element still shows the wording it had before the first behavior touched it. */
+ private isOriginal(el:HTMLElement){const before=this.snapshots.get(el);return !before||before.texts.every(([node,data])=>!node.isConnected||node.data===data);}
+ /** Shows {original} by putting the element's own text back, or any other wording in place of all of it. */
+ private setWording(el:HTMLElement,wording:string){
+  const before=this.snapshots.get(el);
+  if(wording===ORIGINAL){for(const [node,data] of before?.texts||[])if(node.isConnected)node.data=data;return;}
+  const nodes=(before?.texts.map(([node])=>node)||[]).filter(node=>node.isConnected&&el.contains(node));const first=nodes.find(node=>node.data.trim());
+  if(!first){el.append(document.createTextNode(wording));return;}
+  for(const node of nodes)if(node!==first)node.data='';first.data=wording;
+ }
+ private flipStart=new WeakMap<HTMLElement,boolean>();private flipText=new WeakMap<Text,string>();
+ /** Turns the trigger's arrow or swaps its sign when what it opens changes state, and marks it expanded for assistive technology. */
+ private flip(source:HTMLElement,targets:HTMLElement[]){
+  const open=targets.some(t=>t.isConnected&&!this.hidden(t));if(!this.flipStart.has(source))this.flipStart.set(source,!open);const changed=open!==this.flipStart.get(source);
+  source.setAttribute('aria-expanded',String(open));
+  const holder=this.indicator(source)||(source.parentElement&&!targets.some(t=>source.parentElement!.contains(t))&&source.parentElement.childElementCount<=4?this.indicator(source.parentElement):null);if(!holder)return;
+  const owner=holder instanceof Text?holder.parentElement:holder as unknown as HTMLElement;if(owner)this.remember(owner);
+  if(holder instanceof Text){if(!this.flipText.has(holder))this.flipText.set(holder,holder.data);const first=this.flipText.get(holder)!,glyph=first.trim(),mark=words.test(glyph)?glyph:glyph.slice(-1);holder.data=changed?first.slice(0,first.lastIndexOf(mark))+flips[mark]+first.slice(first.lastIndexOf(mark)+mark.length):first;return;}
+  if(changed)holder.style.setProperty('rotate','180deg');else holder.style.removeProperty('rotate');
+ }
+ /** The arrow, sign or small icon inside an element: a trailing glyph first, then its last small SVG. */
+ private indicator(root:HTMLElement):Text|SVGElement|null{
+  const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let found:Text|null=null;
+  for(let n=walk.nextNode();n;n=walk.nextNode()){const node=n as Text,text=(this.flipText.get(node)??node.data).trim();if(!text)continue;
+   const iconFont=/icon|symbol|material/i.test([node.parentElement?.className,node.parentElement&&getComputedStyle(node.parentElement).fontFamily].join(' '));
+   if(words.test(text)?iconFont&&flips[text]:flips[text.slice(-1)]&&(text.length===1||/\s/.test(text.slice(-2,-1))))found=node;}
+  if(found)return found;
+  const svgs=[...root.querySelectorAll<SVGElement>('svg')].filter(svg=>{const box=svg.getBoundingClientRect();return box.width<=48&&box.height<=48&&!svg.closest('[hidden]');});
+  return svgs[svgs.length-1]||null;
+ }
  private restore(el:HTMLElement){const before=this.snapshots.get(el);if(!before)return;if(before.css)el.setAttribute('style',before.css);else el.removeAttribute('style');for(const [node,data] of before.texts)if(node.isConnected)node.data=data;for(const [key,value] of before.attrs){if(value===null)el.removeAttribute(key);else el.setAttribute(key,value);}this.snapshots.delete(el);}
  /** The click behaviors of the element a click landed in, nearest first. */
  forClick(target:Element|null){for(let el=target;el;){const found=this.click.get(el as HTMLElement)?.filter(entry=>!entry.when||entry.when());if(found?.length)return found;const root=el.getRootNode();el=el.parentElement||(root instanceof ShadowRoot?root.host:null);}return null;}
- reset(){this.following=[];this.clearToast();for(const timer of this.choiceTimers)clearTimeout(timer);this.choiceTimers.clear();for(const check of this.addedChecks.values())check.remove();this.addedChecks.clear();this.keys.clear();for(const cleanup of this.cleanups)cleanup();this.cleanups=[];for(const el of [...this.snapshots.keys()].reverse())this.restore(el);this.click.clear();this.styled.clear();this.choices.clear();}
+ reset(){this.following=[];this.flipStart=new WeakMap();this.flipText=new WeakMap();this.clearToast();for(const timer of this.choiceTimers)clearTimeout(timer);this.choiceTimers.clear();for(const check of this.addedChecks.values())check.remove();this.addedChecks.clear();this.keys.clear();for(const cleanup of this.cleanups)cleanup();this.cleanups=[];for(const el of [...this.snapshots.keys()].reverse())this.restore(el);this.click.clear();this.styled.clear();this.choices.clear();}
 }
