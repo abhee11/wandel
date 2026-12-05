@@ -54,6 +54,25 @@ function bar(current:()=>Session,workflow:Workflow,pages:CopiedPages){
  shadow.append(box);document.documentElement.append(host);
  return paint;
 }
+/** Parts of the page the app's own code switched (a slider's items, tabs), recorded before sharing: a click on one of those controls shows its recorded state. */
+function nativeSwitches(){
+ const states=new Map<string,{region:string;html:string}>();
+ for(const template of [...document.querySelectorAll<HTMLTemplateElement>('template[data-wandel-native]')]){
+  const region=template.dataset.region||'',control=template.dataset.control||'';template.remove();if(!region||!control)continue;
+  const holder=document.createElement('div');holder.append(template.content.cloneNode(true));states.set(control,{region,html:holder.innerHTML});
+ }
+ // One listener per page: a later call (another app page opened) replaces the earlier one.
+ const scope=window as unknown as {wandelNative?:AbortController};scope.wandelNative?.abort();if(!states.size)return;
+ const stop=new AbortController();scope.wandelNative=stop;
+ document.addEventListener('click',event=>{
+  for(let node=event.target instanceof Element?event.target:null;node;node=node.parentElement){
+   const id=node.getAttribute('data-testid'),state=id?states.get(id):undefined;if(!state)continue;
+   const region=[...document.querySelectorAll('[data-testid]')].find(el=>el.getAttribute('data-testid')===state.region);if(!region||!region.contains(node))return;
+   const holder=document.createElement('div');holder.innerHTML=state.html;const next=holder.firstElementChild;if(next)region.replaceWith(next);
+   event.preventDefault();return;
+  }
+ },{capture:true,signal:stop.signal});
+}
 async function start(){
  const source=document.getElementById('wandel-public');if(!source)return;
  const record=RecordSchema.parse({draft:JSON.parse(source.textContent||'null'),enabled:true,currentVersion:0,versions:[]});source.remove();
@@ -61,10 +80,10 @@ async function start(){
  const known=readPages();let session:Session,paint=()=>{};
  const pages:CopiedPages=new CopiedPages(known,async url=>{
   // The page being left is kept as it was first shown, so coming back opens it clean.
-  pages.keep(here);session.destroy();showPage(pages.page(url)!);here=pages.page(url)!;
+  pages.keep(here);session.destroy();showPage(pages.page(url)!);here=pages.page(url)!;nativeSwitches();
   session=new Session(document.body,repository,new URL(url),{viewer:true,liveNavigation:pages});await session.init();session.subscribe(()=>paint());paint();
  });
- let here=currentPage(first);
+ nativeSwitches();let here=currentPage(first);
  session=new Session(document.body,repository,new URL(first),{viewer:true,liveNavigation:pages});
  await session.init();await session.dispatch({type:'loadRecord',record});await session.dispatch({type:'replay'});
  paint=bar(()=>session,workflow,pages);session.subscribe(()=>paint());paint();

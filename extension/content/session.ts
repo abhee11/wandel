@@ -25,7 +25,7 @@ import {sectionOperations} from '../ai/section';
 import {sectionTarget} from './selection';
 import {findDrop,floats,type Drop} from './dropTarget';
 import {screenDataKeys} from './blockData';
-import {publicSnapshot,capturePage,pageOf,type PageCopy} from './publicSnapshot';
+import {publicSnapshot,capturePage,captureNative,pageOf,type PageCopy} from './publicSnapshot';
 const behindModal=['pointerdown','mousedown','pointerup','mouseup','click'];
 const staleTabMessage='This prototype changed in another tab. Reload this tab to continue. Changes made here since then were not saved.';
 import {compileFlow,buttonTheme} from '../ai/flow';
@@ -622,7 +622,12 @@ export class Session {
       // The copy is the page itself; the prototype's own changes run on top of it when viewed.
       const copies=await this.options.pageCopies?.read(this.workflow.id).catch(()=>[])||[];
       const showing=this.previewOriginal;this.previewOriginal=true;this.render(true);
-      try{return {...this.snapshot(),publicSnapshot:publicSnapshot(document,this.workflow,this.renderer.owned,c.mask,this.url.href,this.stateId,copies)};}
+      try{
+        // The app's own switches (a slider's items, tabs) are clicked once and recorded, so they still respond in the link.
+        const native=await captureNative(document,this.workflow,this.renderer.owned,this.stateId).catch(()=>({variants:[],cleanup:()=>{}}));
+        try{return {...this.snapshot(),publicSnapshot:publicSnapshot(document,this.workflow,this.renderer.owned,c.mask,this.url.href,this.stateId,copies,native.variants)};}
+        finally{native.cleanup();}
+      }
       finally{this.previewOriginal=showing;this.render(true);}
     }
     if(editing.includes(c.type)&&this.replay)throw new Error('Return to Edit to change the workflow.');
