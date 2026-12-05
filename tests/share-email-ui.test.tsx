@@ -61,3 +61,11 @@ it('names who it was sent to',()=>{
  expect(listPeople(['a@x.test','b@x.test','c@x.test'])).toBe('a@x.test, b@x.test and c@x.test');
  expect(listPeople(['a','b','c','d','e'])).toBe('a, b and 3 others');
 });
+it('names the screens on other app pages that the link could not include',async()=>{
+ const {w,bridge,prepare}=mount(false);
+ bridge.send.mockResolvedValue({publicSnapshot:{html:'<p>copy</p>',workflow:w,masked:false,skippedScreens:1,bytes:10,missingPages:['My Feedback']}});
+ await act(async()=>root.render(<WorkflowLinks bridge={bridge as any} prepare={prepare} snapshot={{workflow:w} as any}/>));
+ await type(element.querySelector<HTMLInputElement>('.dx-share-emails input')!,'bob@example.test');
+ await act(async()=>button(/^Share with 1 person$/).click());
+ expect(element.textContent).toContain('Not in this link: My Feedback. That screen is on another page of the app');
+});

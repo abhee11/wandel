@@ -17,7 +17,7 @@ const when=(date:string)=>new Date(date).toLocaleDateString(undefined,{month:'sh
 export function WorkflowLinks({bridge,prepare,snapshot,disabled=false}:{bridge?:Bridge;prepare:()=>Promise<Snapshot>;snapshot?:Snapshot;disabled?:boolean}){
  const [mask,setMask]=useState(false);
  const [views,setViews]=useState<PublicView[]>([]),[links,setLinks]=useState<WorkflowLink[]>([]);
- const [latest,setLatest]=useState(''),[copied,setCopied]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState(''),[sent,setSent]=useState('');
+ const [latest,setLatest]=useState(''),[copied,setCopied]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState(''),[sent,setSent]=useState(''),[left,setLeft]=useState<string[]>([]);
  const [emails,setEmails]=useState(''),[note,setNote]=useState(''),[noting,setNoting]=useState(false);
  const [saved,setSaved]=useState<SavedFlow[]>([]);
  const flow=snapshot?.workflow,size=flow?flowSize(flow):null,empty=!!size&&size.changes===0;
@@ -27,11 +27,11 @@ export function WorkflowLinks({bridge,prepare,snapshot,disabled=false}:{bridge?:
   if(bridge){void accountAPI<{views:PublicView[]}>('/public-views').then(value=>{if(active)setViews(value.views||[]);}).catch(()=>{});
    void accountAPI<{workflows:SavedFlow[]}>('/workflows').then(value=>{if(active)setSaved(value.workflows||[]);}).catch(()=>{});}
   return()=>{active=false;};},[bridge]);
- async function run(name:string,task:()=>Promise<void>){setBusy(name);setError('');setSent('');try{await task();}catch(e){setError((e as Error).message);}finally{setBusy('');}}
+ async function run(name:string,task:()=>Promise<void>){setBusy(name);setError('');setSent('');setLeft([]);try{await task();}catch(e){setError((e as Error).message);}finally{setBusy('');}}
  async function copy(url:string){const done=await copyText(url);if(done){setCopied(url);setTimeout(()=>setCopied(value=>value===url?'':value),1800);}else setError('Your browser blocked copying. Select the link and copy it.');}
  const made=(url:string)=>{setLatest(url);void copy(url);};
  async function share(){const latest=await prepare();if(latest?.workflow&&flowSize(latest.workflow).changes===0)throw new Error(EMPTY);const next=await bridge!.send({type:'publicSnapshot',mask});if(!next.publicSnapshot)throw new Error('This page could not be copied. Reload Wandel and try again.');await publish(next.publicSnapshot);}
- async function publish(copy:NonNullable<Snapshot['publicSnapshot']>){const {view}=await accountAPI<{view:PublicView}>('/public-views','POST',{workflow:copy.workflow,html:copy.html,masked:copy.masked},60000);setViews(items=>[view,...items.filter(item=>item.id!==view.id)]);made(view.url);
+ async function publish(copy:NonNullable<Snapshot['publicSnapshot']>){const {view}=await accountAPI<{view:PublicView}>('/public-views','POST',{workflow:copy.workflow,html:copy.html,masked:copy.masked},60000);setViews(items=>[view,...items.filter(item=>item.id!==view.id)]);made(view.url);setLeft([...new Set(copy.missingPages||[])]);
   if(people.length){const {sent:count}=await accountAPI<{sent:number}>('/public-views/'+encodeURIComponent(view.id)+'/send','POST',{emails:people,...(note.trim()?{note:note.trim()}:{})});const names=[...new Set(people.map(item=>item.toLowerCase()))];setSent(`Sent to ${count===names.length?listPeople(names):count+' people'}. The link is copied too.`);setEmails('');setNote('');setNoting(false);}}
  async function create(){const snapshot=await prepare(),record=shareRecord({...snapshot.workflow,...(snapshot.unresolved?.length?{shareBaseline:snapshot.unresolved.slice(0,300).map(issue=>issue.slice(0,400))}:{})});const result=await accountAPI<{link:WorkflowLink}>('/workflow-links','POST',{workflow:record.draft});setLinks(values=>[result.link,...values.filter(v=>v.id!==result.link.id)]);made(result.link.url);}
  const rows:Row[]=[
@@ -49,6 +49,7 @@ export function WorkflowLinks({bridge,prepare,snapshot,disabled=false}:{bridge?:
     <label className="dx-share-switch"><input type="checkbox" checked={mask} disabled={!!busy} onChange={event=>setMask(event.target.checked)}/><span>Hide real text and images</span></label>
     <p className="dx-share-hint">{mask?'The page’s own words and images become placeholders. Your prototype’s changes stay as they are.':'They see the page as it is, with any names or data on it. Tick the box to hide them.'}</p>
     <button className="dx-primary" disabled={disabled||!!busy||empty} title={empty?EMPTY:undefined} onClick={()=>void run('share',share)}>{busy==='share'?(people.length?'Sending…':'Creating…'):people.length?`Share with ${people.length===1?'1 person':people.length+' people'}`:'Create link'}</button>
+   {left.length>0&&<p role="status" className="dx-alert">Not in this link: <strong>{left.join(', ')}</strong>. {left.length===1?'That screen is':'Those screens are'} on another page of the app, and Wandel only includes a page it has seen since this update. Open {left.length===1?'it':'each one'} once with Wandel on, then share again.</p>}
    {sent&&<div role="status" className="dx-share-sent"><span aria-hidden="true">✓</span><p>{sent}</p><button className="dx-small" onClick={()=>setSent('')}>Done</button></div>}
   </section>}
   {bridge&&flow&&(()=>{const others=saved.filter(item=>item.id!==flow.id);if(!others.length)return null;

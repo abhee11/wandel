@@ -25,7 +25,7 @@ import {sectionOperations} from '../ai/section';
 import {sectionTarget} from './selection';
 import {findDrop,floats,type Drop} from './dropTarget';
 import {screenDataKeys} from './blockData';
-import {publicSnapshot} from './publicSnapshot';
+import {publicSnapshot,capturePage,pageOf,type PageCopy} from './publicSnapshot';
 const behindModal=['pointerdown','mousedown','pointerup','mouseup','click'];
 const staleTabMessage='This prototype changed in another tab. Reload this tab to continue. Changes made here since then were not saved.';
 import {compileFlow,buttonTheme} from '../ai/flow';
@@ -90,7 +90,7 @@ export class Session {
   private draftPending=false;
   private dropMark:HTMLElement;
   private listeners=new Set<(s:Snapshot)=>void>(); private outline:HTMLElement; private queue:Promise<unknown>=Promise.resolve();
-  constructor(public root:HTMLElement,public repository:Repository,public url:URL, private options:{ historyStore?:{read(id:string):Promise<unknown>;write(id:string,value:unknown):Promise<void>};assistantEnabled?:boolean;liveNavigation?:LiveNavigation;connectionViewport?:()=>{width:number;height:number};externalConnections?:boolean;requestConnections?:()=>void|Promise<void>;directSelection?:boolean;requestSectionChat?:(rect:DOMRect,label:string)=>void;requestSave?:()=>void;viewer?:boolean;requestSignIn?:()=>Promise<void>;requestClose?:()=>Promise<void>;requestPlan?:(prompt:string,selection:Selection)=>Promise<unknown> } = {}) {
+  constructor(public root:HTMLElement,public repository:Repository,public url:URL, private options:{ historyStore?:{read(id:string):Promise<unknown>;write(id:string,value:unknown):Promise<void>};assistantEnabled?:boolean;liveNavigation?:LiveNavigation;connectionViewport?:()=>{width:number;height:number};externalConnections?:boolean;requestConnections?:()=>void|Promise<void>;directSelection?:boolean;requestSectionChat?:(rect:DOMRect,label:string)=>void;requestSave?:()=>void;viewer?:boolean;pageCopies?:{write(copy:PageCopy):Promise<void>;read(workflowId:string):Promise<PageCopy[]>};requestSignIn?:()=>Promise<void>;requestClose?:()=>Promise<void>;requestPlan?:(prompt:string,selection:Selection)=>Promise<unknown> } = {}) {
     this.projectionActive=!!options.directSelection;this.workflow=createWorkflow(url);this.stateId=this.workflow.entry;
     this.renderer=new Renderer(root,id=>this.click(id),id=>{if(this.runningConnections)this.click(id);else{const node=this.renderer.owned.get(id);if(node)this.select(node);}});
     this.renderer.onReveal=issues=>this.revealed(issues);
@@ -111,7 +111,29 @@ export class Session {
     window.addEventListener('dragstart',this.nativeDrag,true);window.addEventListener('pointerdown',this.dragStart,true);window.addEventListener('pointermove',this.dragMove,true);window.addEventListener('pointerup',this.dragEnd,true);window.addEventListener('pointercancel',this.cancelDrag,true);window.addEventListener('blur',this.blur);
   }
   // Returning to a page restores the draft last edited there; Start new workflow is an explicit choice.
-  async init() {if(!await this.resumeLive())await this.loadRoute();this.emit();}
+  async init() {if(!await this.resumeLive())await this.loadRoute();this.emit();this.schedulePageCopy(2500,true);}
+  private copyTimer?:ReturnType<typeof setTimeout>;private copied=new Map<string,string>();
+  /** A flow that spans app pages keeps a clean copy of each, so a shared link can open them all. Waits for the page to settle. */
+  private schedulePageCopy(delay=2000,force=false,tries=3){
+    if(!this.options.pageCopies||this.options.viewer)return;
+    clearTimeout(this.copyTimer);this.copyTimer=setTimeout(()=>{
+      // A page still loading has changes with nothing to land on yet: try again a little later.
+      if(this.unresolved.length&&tries>1){this.schedulePageCopy(3000,force,tries-1);return;}
+      // In the queue, so it never redraws the page in the middle of a command.
+      const work=this.queue.then(()=>this.copyPage(force)).catch(()=>{});this.queue=work;
+    },delay);
+  }
+  /** Copies this page with the prototype's changes off. It redraws the changes, so it runs while editing, on arrival, or on the way out, not while someone is clicking through. */
+  private async copyPage(force=false){
+    const store=this.options.pageCopies;if(!store||this.destroyed||this.options.viewer||this.sharedExperience||this.navigationError||this.previewOriginal||!this.enabled)return;
+    if(this.assistantCheckpoint||this.dragData||!force&&(this.replay||this.interacting))return;
+    if(!this.workflow.states.some(s=>s.liveURL)||!samePage(stateURL(this.workflow,this.stateId),this.url.href)||!samePage(location.href,this.url.href))return;
+    const page=pageOf(this.workflow,this.stateId),signature=this.workflow.id+'|'+JSON.stringify(this.workflow.states.filter(s=>pageOf(this.workflow,s.id)===page).map(s=>s.operations));
+    if(this.copied.get(page)===signature)return;
+    this.previewOriginal=true;this.render(true);let copy:PageCopy;
+    try{copy=capturePage(document,this.workflow,this.renderer.owned,this.stateId,this.url.href);}finally{this.previewOriginal=false;this.render(true);}
+    this.copied.set(page,signature);await store.write(copy);
+  }
   private observe() { if(this.destroyed)return;this.observer.observe(this.root,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['id','data-testid','data-test','data-qa','aria-label','hidden']}); }
   private render(reset=false) {
     if(this.destroyed)return;
@@ -207,6 +229,7 @@ export class Session {
     if(!this.options.liveNavigation)throw new Error('Live application navigation is unavailable. Reload Wandel and refresh this page.');
     const dialog=[...this.root.querySelectorAll<HTMLElement>('[role=dialog],dialog[open]')].filter(n=>n.getBoundingClientRect().width>0).at(-1);
     const title=(dialog?.querySelector('h1,h2,h3')?.textContent||dialog?.getAttribute('aria-label')||'').trim().slice(0,120);if(title)this.liveDialogs[this.stateId]=title;
+    clearTimeout(this.copyTimer);await this.copyPage(true).catch(()=>{});
     await this.checkpoint();this.navigating=true;
     try{await this.options.liveNavigation.go(url,{workflowId:this.workflow.id,stateId:id,visits:visits.slice(-60),mode,minimized:this.panelMinimized,...(this.sharedExperience?{shared:true}:{}),dialogs:this.liveDialogs});}catch(error){this.navigating=false;throw error;}return true;
   }
@@ -562,7 +585,9 @@ export class Session {
   }
   dispatch(command:Command):Promise<Snapshot> {
     if(command.type==='connectionAction')return this.pageEditor.connectionAction(command.change).then(()=>this.snapshot());
-    const work=this.queue.then(()=>this.execute(command));this.queue=work.catch(()=>undefined);return work;
+    const work=this.queue.then(()=>this.execute(command));this.queue=work.catch(()=>undefined);
+    if(!['snapshot','publicSnapshot','pause','reloadTab'].includes(command.type))void work.then(()=>this.schedulePageCopy(),()=>{});
+    return work;
   }
   dispatchAt(selection:Selection,workflowId:string,stateId:string,command:Command):Promise<Snapshot>{
     const work=this.queue.then(()=>{
@@ -595,8 +620,9 @@ export class Session {
     if(c.type==='reloadTab'){location.reload();return this.snapshot();}
     if(c.type==='publicSnapshot'){
       // The copy is the page itself; the prototype's own changes run on top of it when viewed.
+      const copies=await this.options.pageCopies?.read(this.workflow.id).catch(()=>[])||[];
       const showing=this.previewOriginal;this.previewOriginal=true;this.render(true);
-      try{return {...this.snapshot(),publicSnapshot:publicSnapshot(document,this.workflow,this.renderer.owned,c.mask,this.url.href,this.stateId)};}
+      try{return {...this.snapshot(),publicSnapshot:publicSnapshot(document,this.workflow,this.renderer.owned,c.mask,this.url.href,this.stateId,copies)};}
       finally{this.previewOriginal=showing;this.render(true);}
     }
     if(editing.includes(c.type)&&this.replay)throw new Error('Return to Edit to change the workflow.');
@@ -974,5 +1000,5 @@ export class Session {
     if(editing.includes(c.type)&&!['copyPrompt','duplicateElement'].includes(c.type)&&this.assistant){const selected=this.findSelected();this.assistant.recordExternal('Manual '+c.type+' applied',selected?[selected]:[]);}
     this.emit();return this.snapshot();
   }
-  destroy(){if(this.destroyed)return;this.destroyed=true;this.staleBanner?.remove();for(const type of behindModal)window.removeEventListener(type,this.modalGuard,true);document.removeEventListener('visibilitychange',this.checkStale);window.removeEventListener('focus',this.checkStale);this.stopWatch?.();this.assistant?.reset();this.closeComparison?.();this.closeLayouts?.();clearTimeout(this.draftTimer);window.removeEventListener('change',this.connectionChange,true);window.removeEventListener('keydown',this.connectionEnter,true);window.removeEventListener('dx-progress-done',this.progressDone,true);window.removeEventListener('input',this.inputMirror,true);window.removeEventListener('change',this.inputMirror,true);if(this.selectionFrame!==undefined)window.cancelAnimationFrame(this.selectionFrame);this.selectionFrame=undefined;window.removeEventListener('scroll',this.paintSelection,true);window.removeEventListener('resize',this.paintSelection);this.selectionOutline.remove();this.pageEditor.destroy();this.cancelDrag();window.removeEventListener('dragstart',this.nativeDrag,true);window.removeEventListener('pointerdown',this.dragStart,true);window.removeEventListener('pointermove',this.dragMove,true);window.removeEventListener('pointerup',this.dragEnd,true);window.removeEventListener('pointercancel',this.cancelDrag,true);window.removeEventListener('blur',this.blur);this.observer.disconnect();clearTimeout(this.timer);window.removeEventListener('click',this.handleClick,true);window.removeEventListener('pointermove',this.hover,true);window.removeEventListener('keydown',this.escape,true);window.removeEventListener('keyup',this.keyup,true);this.renderer.reset();this.outline.remove();this.listeners.clear();}
+  destroy(){if(this.destroyed)return;this.destroyed=true;clearTimeout(this.copyTimer);this.staleBanner?.remove();for(const type of behindModal)window.removeEventListener(type,this.modalGuard,true);document.removeEventListener('visibilitychange',this.checkStale);window.removeEventListener('focus',this.checkStale);this.stopWatch?.();this.assistant?.reset();this.closeComparison?.();this.closeLayouts?.();clearTimeout(this.draftTimer);window.removeEventListener('change',this.connectionChange,true);window.removeEventListener('keydown',this.connectionEnter,true);window.removeEventListener('dx-progress-done',this.progressDone,true);window.removeEventListener('input',this.inputMirror,true);window.removeEventListener('change',this.inputMirror,true);if(this.selectionFrame!==undefined)window.cancelAnimationFrame(this.selectionFrame);this.selectionFrame=undefined;window.removeEventListener('scroll',this.paintSelection,true);window.removeEventListener('resize',this.paintSelection);this.selectionOutline.remove();this.pageEditor.destroy();this.cancelDrag();window.removeEventListener('dragstart',this.nativeDrag,true);window.removeEventListener('pointerdown',this.dragStart,true);window.removeEventListener('pointermove',this.dragMove,true);window.removeEventListener('pointerup',this.dragEnd,true);window.removeEventListener('pointercancel',this.cancelDrag,true);window.removeEventListener('blur',this.blur);this.observer.disconnect();clearTimeout(this.timer);window.removeEventListener('click',this.handleClick,true);window.removeEventListener('pointermove',this.hover,true);window.removeEventListener('keydown',this.escape,true);window.removeEventListener('keyup',this.keyup,true);this.renderer.reset();this.outline.remove();this.listeners.clear();}
 }

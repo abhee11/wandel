@@ -1,6 +1,7 @@
 import {resolve,atStructure} from './locator';
 import type {Locator,Workflow} from '../shared/model';
-import {visibleNodeIds} from '../prototype/engine';
+import {visibleNodeIds,lineage} from '../prototype/engine';
+import {samePage} from '../shared/liveNavigation';
 /** A public, no-install view of a prototype: a sanitized copy of the page, for Wandel's player to run on. It carries no scripts, entered values, links or handlers. */
 export const MAX_SNAPSHOT_BYTES=6*1024*1024;
 const words=['a','to','the','text','short','sample','preview','example','prototype','placeholder'];
@@ -50,7 +51,55 @@ function sanitize(root:Element,origin:string,mask:boolean){
  }
  if(mask){const walk=root.ownerDocument.createTreeWalker(root,NodeFilter.SHOW_TEXT);for(let node=walk.nextNode();node;node=walk.nextNode())if(node.textContent?.trim())node.textContent=maskText(node.textContent);}
 }
-export type PublicSnapshot={html:string;workflow:Workflow;masked:boolean;skippedScreens:number;bytes:number};
+export type PublicSnapshot={html:string;workflow:Workflow;masked:boolean;skippedScreens:number;bytes:number;missingPages?:string[]};
+/** A clean copy of one app page of a flow, kept while the person works there, so a shared link can open that page too.
+ * `page` is the screen that page starts at; `stamps` maps each saved reference on that page to the stamp it carries in the copy. */
+export type PageCopy={workflowId:string;page:string;url:string;title:string;html:string;stamps:Record<string,string>;at:number};
+/** The screen whose app page a screen is on: its nearest screen with its own address, or the flow's first screen. */
+export function pageOf(workflow:Workflow,stateId:string){return lineage(workflow,stateId).reverse().find(state=>state.liveURL)?.id||workflow.entry;}
+const keyOf=(locator:Locator)=>JSON.stringify(locator);
+/** Stamps the elements the given screens' changes point at, then copies the page. Call with the prototype's own changes off. */
+function stampAndCopy(doc:Document,states:Workflow['states'],owned:Map<string,HTMLElement>,mask:boolean,title:string){
+ const stamped=new Map<HTMLElement,string|null>(),stamps=new Map<Locator,string>();let count=0;
+ eachLocator(states,locator=>{
+  if(locator.owned)return;
+  const node=resolve(locator,doc.body,owned)||atStructure(locator,doc.body);if(!node)return;
+  let id=node.dataset.dxStamp;if(!id){id='dxs'+(++count);stamped.set(node,node.getAttribute('data-testid'));node.dataset.dxStamp=id;node.setAttribute('data-testid',id);}
+  stamps.set(locator,id);
+ });
+ try{return {html:copyDocument(doc,mask,title),stamps};}
+ finally{for(const [node,previous] of stamped){delete node.dataset.dxStamp;if(previous===null)node.removeAttribute('data-testid');else node.setAttribute('data-testid',previous);}}
+}
+function copyDocument(doc:Document,mask:boolean,title:string){
+ const {css,links}=collectStyles(doc),copy=doc.documentElement.cloneNode(true) as HTMLElement;
+ sanitize(copy,doc.location.origin,mask);
+ for(const node of copy.querySelectorAll('[data-dx-stamp]'))node.removeAttribute('data-dx-stamp');
+ const head=copy.querySelector('head')||copy.insertBefore(doc.createElement('head'),copy.firstChild);
+ const charset=doc.createElement('meta');charset.setAttribute('charset','utf-8');head.prepend(charset);
+ // Phones lay out a page without a viewport setting at desktop width and shrink it, so the page's own setting is kept.
+ const viewport=doc.querySelector('meta[name="viewport"]')?.getAttribute('content')||'';
+ if(/^[\w\s=,.-]{1,200}$/.test(viewport)){const meta=doc.createElement('meta');meta.setAttribute('name','viewport');meta.setAttribute('content',viewport);charset.after(meta);}
+ for(const href of links){const link=doc.createElement('link');link.rel='stylesheet';link.href=href;head.append(link);}
+ const style=doc.createElement('style');style.textContent=css;head.append(style);
+ const name=head.querySelector('title')||head.appendChild(doc.createElement('title'));name.textContent=title;
+ return '<!doctype html>'+copy.outerHTML;
+}
+/** A copy of the page the person is on, for the screens on it. It keeps real content; masking happens when it is shared. */
+export function capturePage(doc:Document,workflow:Workflow,owned:Map<string,HTMLElement>,stateId:string,url:string):PageCopy{
+ const page=pageOf(workflow,stateId),states=workflow.states.filter(state=>pageOf(workflow,state.id)===page);
+ const {html,stamps}=stampAndCopy(doc,structuredClone(states),owned,false,workflow.name);
+ const keyed:Record<string,string>={};for(const [locator,id] of stamps)keyed[keyOf(locator)]=id;
+ return {workflowId:workflow.id,page,url,title:workflow.states.find(state=>state.id===page)?.title||doc.title,html,stamps:keyed,at:Date.now()};
+}
+/** Another page's copy as a template the player can swap in: its styles, its body and the body's classes. Masked here when the link is. */
+function pageTemplate(doc:Document,copy:PageCopy,mask:boolean,real:Set<string>){
+ const parsed=new DOMParser().parseFromString(copy.html,'text/html');
+ if(mask){const walk=parsed.createTreeWalker(parsed.body,NodeFilter.SHOW_TEXT);for(let node=walk.nextNode();node;node=walk.nextNode()){const text=node.textContent?.trim();if(text)real.add(text);}sanitize(parsed.documentElement,new URL(copy.url).origin,true);}
+ const template=doc.createElement('template');template.dataset.wandelPage=copy.page;template.dataset.url=copy.url;template.dataset.bodyClass=parsed.body.className.slice(0,500);
+ for(const node of parsed.head.querySelectorAll('style,link[rel=stylesheet]'))template.content.append(doc.importNode(node,true));
+ const body=doc.createElement('div');body.dataset.wandelBody='';body.innerHTML=parsed.body.innerHTML;template.content.append(body);
+ return template.outerHTML;
+}
 /** Call with the prototype's own changes off, so the copy is the page they apply to. */
 /** The flow as seen from the page it is shared from. A link always starts on its flow's first screen, but the page copy is
  * the page the person is on; when that is another real page of the app (another activity), the link starts there instead,
@@ -69,47 +118,36 @@ export function fromPage(workflow:Workflow,pageURL:string,stateId?:string):Workf
  next.edges=structuredClone(workflow.edges.filter(edge=>kept.has(edge.from)&&kept.has(edge.to)&&(!edge.otherwise||kept.has(edge.otherwise))&&visibleNodeIds(next,edge.from).has(edge.source)));
  return next;
 }
-export function publicSnapshot(doc:Document,workflow:Workflow,owned:Map<string,HTMLElement>,mask:boolean,pageURL:string,stateId?:string):PublicSnapshot{
+export function publicSnapshot(doc:Document,workflow:Workflow,owned:Map<string,HTMLElement>,mask:boolean,pageURL:string,stateId?:string,copies:PageCopy[]=[]):PublicSnapshot{
+ const published=structuredClone(fromPage(workflow,pageURL,stateId)),here=published.entry;
+ // Screens on other app pages open from the copies kept of those pages; this page is copied now.
+ const pages=new Map(copies.filter(copy=>copy.workflowId===workflow.id&&copy.page!==here&&published.states.some(state=>state.id===copy.page)&&!samePage(copy.url,pageURL)).map(copy=>[copy.page,copy]));
+ const onPage=(page:string)=>published.states.filter(state=>pageOf(published,state.id)===page);
  // References are rewritten to stamped identities, so edits still land when the page's words are masked.
- const published=structuredClone(fromPage(workflow,pageURL,stateId)),stamped=new Map<HTMLElement,string|null>();let count=0;
- eachLocator(published,locator=>{
-  if(locator.owned)return;
-  const node=resolve(locator,doc.body,owned)||atStructure(locator,doc.body);if(!node)return;
-  let id=node.dataset.dxStamp;if(!id){id='dxs'+(++count);stamped.set(node,node.getAttribute('data-testid'));node.dataset.dxStamp=id;node.setAttribute('data-testid',id);}
-  locator.attrs={'data-testid':id};
- });
+ for(const [page,copy] of pages)eachLocator(onPage(page),locator=>{const id=copy.stamps[keyOf(locator)];if(id&&!locator.owned)locator.attrs={'data-testid':id};});
  // A frozen copy has no app behind it and its words may be masked, so a condition on page text is settled now: it always applies, or it never does. The words themselves stay out of the link.
  const pageText=(doc.body.textContent||'').toLowerCase();
  for(const state of published.states)state.operations=state.operations.filter(op=>{if(op.kind!=='behavior'||!op.when?.text)return true;const holds=pageText.includes(op.when.text.toLowerCase())===op.when.present;delete op.when;return holds;});
  // A viewer needs neither the conversation that built this nor pictures of the real screens.
  delete published.assistantMemory;delete published.projectContext;for(const state of published.states)delete state.screen;
+ // Stamps go on before masking, which takes the words that find each element out of the link.
+ const {html:main,stamps}=stampAndCopy(doc,onPage(here),owned,mask,workflow.name);
+ for(const [locator,id] of stamps)locator.attrs={'data-testid':id};
+ const real=new Set<string>();
+ if(mask){const walk=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);for(let node=walk.nextNode();node;node=walk.nextNode()){const text=node.textContent?.trim();if(text&&!node.parentElement?.closest('[data-dx-ignore],[data-dx-owned],script,style'))real.add(text);}}
+ // Other pages go in as inert templates, as many as fit; a page that doesn't fit is left out like one never copied.
+ const encoder=new TextEncoder(),limit=MAX_SNAPSHOT_BYTES-JSON.stringify(published).length;let html=main,bytes=encoder.encode(main).length;const included=new Set<string>(),extra:string[]=[];
+ if(bytes>limit)throw new Error('This page is too large to publish. Hide large sections first.');
+ for(const [page,copy] of pages){const part=pageTemplate(doc,copy,mask,real),size=encoder.encode(part).length;if(bytes+size>limit)continue;extra.push(part);bytes+=size;included.add(page);}
+ if(extra.length){const at=html.toLowerCase().lastIndexOf('</body>');html=at<0?html+extra.join(''):html.slice(0,at)+extra.join('')+html.slice(at);}
  if(mask){
-  const real=new Set<string>(),walk=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);
-  for(let node=walk.nextNode();node;node=walk.nextNode()){const text=node.textContent?.trim();if(text&&!node.parentElement?.closest('[data-dx-ignore],[data-dx-owned],script,style'))real.add(text);}
   // Copied elements keep only the words chosen for them; anything else was read from the page, even if it isn't on screen now.
   for(const state of published.states)for(const op of state.operations)if(op.kind==='insert'&&op.node.copy)for(const part of op.node.copy)if(part.tag==='#text'&&part.text&&part.text.trim()!==op.node.text.trim())part.text=maskText(part.text);
   for(const state of published.states)scrub(state,real);
  }
- let html='';
- try{
-  const {css,links}=collectStyles(doc),copy=doc.documentElement.cloneNode(true) as HTMLElement;
-  sanitize(copy,doc.location.origin,mask);
-  for(const node of copy.querySelectorAll('[data-dx-stamp]'))node.removeAttribute('data-dx-stamp');
-  const head=copy.querySelector('head')||copy.insertBefore(doc.createElement('head'),copy.firstChild);
-  const charset=doc.createElement('meta');charset.setAttribute('charset','utf-8');head.prepend(charset);
-  // Phones lay out a page without a viewport setting at desktop width and shrink it, so the page's own setting is kept.
-  const viewport=doc.querySelector('meta[name="viewport"]')?.getAttribute('content')||'';
-  if(/^[\w\s=,.-]{1,200}$/.test(viewport)){const meta=doc.createElement('meta');meta.setAttribute('name','viewport');meta.setAttribute('content',viewport);charset.after(meta);}
-  for(const href of links){const link=doc.createElement('link');link.rel='stylesheet';link.href=href;head.append(link);}
-  const style=doc.createElement('style');style.textContent=css;head.append(style);
-  const title=head.querySelector('title')||head.appendChild(doc.createElement('title'));title.textContent=workflow.name;
-  html='<!doctype html>'+copy.outerHTML;
- }finally{
-  for(const [node,previous] of stamped){delete node.dataset.dxStamp;if(previous===null)node.removeAttribute('data-testid');else node.setAttribute('data-testid',previous);}
- }
- const bytes=new TextEncoder().encode(html).length+JSON.stringify(published).length;
- if(bytes>MAX_SNAPSHOT_BYTES)throw new Error('This page is too large to publish. Hide large sections first.');
- // Screens on other pages of the app can't open in a frozen copy of this one: those left out, and those still listed.
- const skippedScreens=workflow.states.length-published.states.length+published.states.filter(state=>state.liveURL&&state.liveURL!==pageURL).length;
- return {html,workflow:published,masked:mask,skippedScreens,bytes};
+ bytes+=JSON.stringify(published).length;
+ // Screens on other pages that have no copy can't open in the link: those left out, and those still listed.
+ const missing=published.states.filter(state=>state.liveURL&&!samePage(state.liveURL,pageURL)&&!included.has(state.id));
+ const skippedScreens=workflow.states.length-published.states.length+missing.length;
+ return {html,workflow:published,masked:mask,skippedScreens,bytes,missingPages:missing.map(state=>state.title)};
 }
