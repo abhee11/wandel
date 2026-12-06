@@ -624,8 +624,8 @@ export class Session {
       const showing=this.previewOriginal;this.previewOriginal=true;this.render(true);
       try{
         // The app's own switches (a slider's items, tabs) are clicked once and recorded, so they still respond in the link.
-        const native=await captureNative(document,this.workflow,this.renderer.owned,this.stateId).catch(()=>({variants:[],cleanup:()=>{}}));
-        try{return {...this.snapshot(),publicSnapshot:publicSnapshot(document,this.workflow,this.renderer.owned,c.mask,this.url.href,this.stateId,copies,native.variants)};}
+        const native=await captureNative(document,this.workflow,this.renderer.owned,this.stateId).catch(()=>({variants:[],opened:[],stamps:{},cleanup:()=>{}}));
+        try{return {...this.snapshot(),publicSnapshot:publicSnapshot(document,this.workflow,this.renderer.owned,c.mask,this.url.href,this.stateId,copies,native.variants,native.opened,native.stamps)};}
         finally{native.cleanup();}
       }
       finally{this.previewOriginal=showing;this.render(true);}

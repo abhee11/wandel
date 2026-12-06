@@ -98,6 +98,13 @@ function nativeTemplate(doc:Document,variant:NativeVariant,mask:boolean,real:Set
  if(mask){const walk=doc.createTreeWalker(holder,NodeFilter.SHOW_TEXT);for(let node=walk.nextNode();node;node=walk.nextNode()){const text=node.textContent?.trim();if(text)real.add(text);}sanitize(holder,doc.location.origin,true);}
  template.content.append(...holder.childNodes);return template.outerHTML;
 }
+/** A state the app opens in place, as an inert template holding the page's body in that state. Masked here when the link is. */
+function openedTemplate(doc:Document,state:OpenedState,mask:boolean,real:Set<string>){
+ const template=doc.createElement('template');template.dataset.wandelOpen='';template.dataset.opener=state.opener;if(state.closer)template.dataset.closer=state.closer;
+ const holder=doc.createElement('div');holder.innerHTML=state.html;
+ if(mask){const walk=doc.createTreeWalker(holder,NodeFilter.SHOW_TEXT);for(let node=walk.nextNode();node;node=walk.nextNode()){const text=node.textContent?.trim();if(text)real.add(text);}sanitize(holder,doc.location.origin,true);}
+ template.content.append(...holder.childNodes);return template.outerHTML;
+}
 /** Another page's copy as a template the player can swap in: its styles, its body and the body's classes. Masked here when the link is. */
 function pageTemplate(doc:Document,copy:PageCopy,mask:boolean,real:Set<string>){
  const parsed=new DOMParser().parseFromString(copy.html,'text/html');
@@ -134,7 +141,11 @@ const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 /** A frozen copy has none of the app's code, so a card whose own buttons switch what it shows (a slider, tabs, an accordion) would not respond.
  * Before sharing, each such button inside the parts this page's changes touch is clicked once on the live page and the result recorded;
  * the page is then put back as it was. Call with the prototype's own changes off. The stamps it leaves stay until `cleanup`. */
-export async function captureNative(doc:Document,workflow:Workflow,owned:Map<string,HTMLElement>,stateId:string,settle=350):Promise<{variants:NativeVariant[];cleanup:()=>void}>{
+/** A state of the page that the app opens in place when something is clicked (My Feedback opening its details), with the prototype's changes inside it.
+ * Clicking `opener` shows `html` as the page's body; `closer`, when the app had one, or Escape goes back. */
+export type OpenedState={opener:string;closer?:string;html:string};
+const CLOSERS=/^(close|back|done|collapse|hide|×|✕|x)$|\b(close|go back|collapse)\b/i;
+export async function captureNative(doc:Document,workflow:Workflow,owned:Map<string,HTMLElement>,stateId:string,settle=350,wait=2500):Promise<{variants:NativeVariant[];opened:OpenedState[];stamps:Record<string,string>;cleanup:()=>void}>{
  const page=pageOf(workflow,stateId),marked=new Map<HTMLElement,string|null>();let count=0;
  const mark=(node:HTMLElement,id:string,stamp=false)=>{if(!marked.has(node))marked.set(node,node.getAttribute('data-testid'));node.setAttribute('data-testid',id);if(stamp)node.dataset.dxStamp=id;};
  const cleanup=()=>{for(const [node,previous] of marked){delete node.dataset.dxStamp;if(previous===null)node.removeAttribute('data-testid');else node.setAttribute('data-testid',previous);}marked.clear();};
@@ -142,42 +153,98 @@ export async function captureNative(doc:Document,workflow:Workflow,owned:Map<str
  const locators:[Locator,string][]=[];
  eachLocator(workflow.states.filter(state=>pageOf(workflow,state.id)===page),locator=>{if(!locator.owned)locators.push([locator,'dxo'+(++count)]);});
  const restamp=()=>{for(const [locator,id] of locators){const node=resolve(locator,doc.body,owned);if(node&&node.dataset.dxStamp!==id&&!node.dataset.dxStamp)mark(node,id,true);}};
- restamp();
- const regions:HTMLElement[]=[];
- for(const [locator] of locators){const node=resolve(locator,doc.body,owned),region=node?.closest<HTMLElement>('article,section,[role=region],[role=tabpanel]');if(region&&region!==doc.body&&!regions.some(r=>r===region||r.contains(region))&&region.getElementsByTagName('*').length<=1500){for(let i=regions.length-1;i>=0;i--)if(region.contains(regions[i]))regions.splice(i,1);regions.push(region);}}
- const variants:NativeVariant[]=[];let clicks=0;
- const name=(el:Element)=>(el.getAttribute('aria-label')||el.textContent||'').trim();
+ const missing=()=>locators.filter(([locator])=>!resolve(locator,doc.body,owned)).length;
+ const name=(el:Element)=>(el.getAttribute('aria-label')||el.getAttribute('title')||el.textContent||'').trim().slice(0,200);
+ const variants:NativeVariant[]=[];let clicks=0,regionCount=0;const done=new Set<HTMLElement>();
  const controlsIn=(region:HTMLElement)=>[...region.querySelectorAll<HTMLElement>(NATIVE_CONTROLS)].filter(el=>!el.closest('a[href],form,[data-dx-ignore],[data-dx-owned],[data-dx-editor]')&&!el.matches('[disabled],[type=submit],[aria-haspopup=dialog],[aria-haspopup=menu],[aria-haspopup=listbox],[aria-haspopup=true]')&&!RISKY.test(name(el))).slice(0,8);
- for(const [index,start] of regions.entries()){
-  let region:HTMLElement=start;const regionId=region.getAttribute('data-testid')||'dxr'+index;mark(region,regionId);
-  const controls=controlsIn(region);if(controls.length<2&&!controls.some(el=>el.hasAttribute('aria-expanded')))continue;
-  const ids=controls.map((el,i)=>el.getAttribute('data-testid')||`dxn${index}-${i}`);
-  const find=()=>region.isConnected?region:doc.querySelector<HTMLElement>(`[data-testid="${regionId}"]`);
-  const stampControls=(root:HTMLElement)=>controlsIn(root).forEach((el,i)=>{if(ids[i])mark(el,ids[i]);});
-  const record=(root:HTMLElement,control:string)=>{restamp();stampControls(root);mark(root,regionId);const copy=root.cloneNode(true) as HTMLElement;sanitize(copy,doc.location.origin,false);for(const node of [copy,...copy.querySelectorAll('[data-dx-stamp]')])node.removeAttribute('data-dx-stamp');variants.push({region:regionId,control,html:copy.outerHTML});};
-  stampControls(region);
-  const chosen=controls.findIndex(el=>['aria-selected','aria-pressed','aria-current'].some(attr=>el.getAttribute(attr)==='true'));
-  if(chosen>=0)record(region,ids[chosen]);
-  let changed=false;
-  for(let i=0;i<ids.length&&clicks<12;i++){
-   const control=controlsIn(region)[i];if(!control||i===chosen)continue;
-   const before=region.innerHTML;control.click();clicks++;await pause(settle);
-   const now=find();if(!now)break;region=now;
-   if(region.innerHTML===before){if(control.hasAttribute('aria-expanded')){control.click();await pause(settle);}else if(chosen<0)record(region,ids[i]);continue;}
-   changed=true;record(region,ids[i]);
-   // A toggle is closed again, so each recorded state starts from the page as it was.
-   if(control.hasAttribute('aria-expanded')){controlsIn(region)[i]?.click();await pause(settle);region=find()||region;}
+ /** Records the switches inside the parts the changes touch that are on screen now. */
+ const switches=async()=>{
+  restamp();const regions:HTMLElement[]=[],anchors=new Map<HTMLElement,Locator>();const REGION='article,section,[role=region],[role=tabpanel]';
+  for(const [locator] of locators){const node=resolve(locator,doc.body,owned),region=node?.closest<HTMLElement>(REGION);if(region&&region!==doc.body&&!done.has(region)&&!regions.some(r=>r===region||r.contains(region))&&region.getElementsByTagName('*').length<=1500){for(let i=regions.length-1;i>=0;i--)if(region.contains(regions[i]))regions.splice(i,1);regions.push(region);anchors.set(region,locator);}}
+  for(const start of regions){
+   done.add(start);const index=regionCount++;
+   let region:HTMLElement=start;const regionId=region.getAttribute('data-testid')||'dxr'+index;mark(region,regionId);
+   const controls=controlsIn(region);if(controls.length<2&&!controls.some(el=>el.hasAttribute('aria-expanded')))continue;
+   const ids=controls.map((el,i)=>el.getAttribute('data-testid')||`dxn${index}-${i}`);
+   // An app that draws the part anew replaces it: it is found again through the changed element inside it.
+   const anchor=anchors.get(start);
+   const find=()=>region.isConnected?region:doc.querySelector<HTMLElement>(`[data-testid="${regionId}"]`)||(anchor?resolve(anchor,doc.body,owned)?.closest<HTMLElement>(REGION):null)||null;
+   const stampControls=(root:HTMLElement)=>controlsIn(root).forEach((el,i)=>{if(ids[i])mark(el,ids[i]);});
+   const mine:NativeVariant[]=[];
+   const record=(root:HTMLElement,control:string)=>{restamp();stampControls(root);mark(root,regionId);const copy=root.cloneNode(true) as HTMLElement;sanitize(copy,doc.location.origin,false);for(const node of [copy,...copy.querySelectorAll('[data-dx-stamp]')])node.removeAttribute('data-dx-stamp');mine.push({region:regionId,control,html:copy.outerHTML});};
+   stampControls(region);
+   const chosen=controls.findIndex(el=>['aria-selected','aria-pressed','aria-current'].some(attr=>el.getAttribute(attr)==='true'));
+   if(chosen>=0)record(region,ids[chosen]);
+   let changed=false;
+   for(let i=0;i<ids.length&&clicks<16;i++){
+    const control=controlsIn(region)[i];if(!control||i===chosen)continue;
+    const before=region.innerHTML;control.click();clicks++;await pause(settle);
+    const now=find();if(!now)break;region=now;
+    if(region.innerHTML===before){if(control.hasAttribute('aria-expanded')){control.click();await pause(settle);}else if(chosen<0)record(region,ids[i]);continue;}
+    changed=true;record(region,ids[i]);
+    // A toggle is closed again, so each recorded state starts from the page as it was.
+    if(control.hasAttribute('aria-expanded')){controlsIn(region)[i]?.click();await pause(settle);region=find()||region;}
+   }
+   // Put the part back the way it was found; the app may have drawn it anew, so it is stamped again.
+   if(changed&&chosen>=0){controlsIn(region)[chosen]?.click();await pause(settle);region=find()||region;}
+   mark(region,regionId);stampControls(region);
+   if(changed)variants.push(...mine);
   }
-  // Put the page back the way it was found.
-  if(changed&&chosen>=0){controlsIn(region)[chosen]?.click();await pause(settle);region=find()||region;}
-  // The app may have drawn the card anew: the copy taken next needs the same stamps.
-  mark(region,regionId);stampControls(region);
-  if(!changed)variants.splice(0,variants.length,...variants.filter(v=>v.region!==regionId));
+  restamp();
+ };
+ await switches();
+ // Changes made inside something the app opens in place (a card that opens its details) have nothing to land on until it is open.
+ // Clickable things on the page are tried one at a time until those changes appear; that state is recorded and the page put back.
+ const opened:OpenedState[]=[];
+ const until=async(test:()=>boolean)=>{for(let t=0;t<wait;t+=150){if(test())return true;await pause(150);}return test();};
+ const closed=missing();
+ if(closed){
+  const url=location.href;
+  const pointer=(el:HTMLElement)=>{try{return getComputedStyle(el).cursor==='pointer';}catch{return false;}};
+  const candidates=()=>[...doc.body.querySelectorAll<HTMLElement>('[role=button],button,[tabindex],article,section,li,div')].filter(el=>!el.closest('a[href],form,[data-dx-ignore],[data-dx-owned],[data-dx-editor],[role=dialog]')&&!el.matches('[disabled],[type=submit],[aria-haspopup]')&&name(el)&&!RISKY.test(name(el))&&(el.matches('[role=button],button,[tabindex]')||pointer(el))&&(!el.parentElement||!pointer(el.parentElement)||el.matches('button,[role=button]')))
+   // Larger targets first: a whole card before the small buttons inside other cards.
+   .map(el=>({el,area:el.getBoundingClientRect().width*el.getBoundingClientRect().height})).sort((a,b)=>b.area-a.area).map(c=>c.el);
+  const closeControl=()=>[...doc.body.querySelectorAll<HTMLElement>('button,[role=button]')].find(el=>CLOSERS.test(name(el))&&!el.closest('[data-dx-ignore]'));
+  /** Back to the page as it was: the app's own close control, then Escape, then the opener again, then the browser's Back. Says whether it worked, and which control did it. */
+  const undo=async(candidate:HTMLElement,back:()=>boolean,close?:HTMLElement):Promise<{ok:boolean;closed?:boolean}>=>{
+   if(back())return {ok:true};
+   if(close?.isConnected){close.click();if(await until(back))return {ok:true,closed:true};}
+   (doc.activeElement||doc.body).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}));if(await until(back))return {ok:true};
+   if(candidate.isConnected){candidate.click();if(await until(back))return {ok:true};}
+   if(location.href!==url){history.back();if(await until(back))return {ok:true};}
+   return {ok:false};
+  };
+  // The app may draw the page anew after each try, so candidates are found again each time and told apart by what they say.
+  const tried=new Set<string>();const key=(el:HTMLElement)=>el.tagName+'|'+name(el).slice(0,120);
+  const deadline=Date.now()+60000;
+  for(let k=0;k<10&&missing()&&Date.now()<deadline;k++){
+   const candidate=candidates().find(el=>!tried.has(key(el)));if(!candidate)break;const candidateKey=key(candidate);tried.add(candidateKey);
+   const id=candidate.getAttribute('data-testid')||'dxp'+k;mark(candidate,id);
+   const before=missing(),bodyBefore=doc.body.innerHTML;candidate.click();clicks++;
+   if(await until(()=>missing()<before)){
+    await pause(settle);await switches();restamp();
+    const close=closeControl(),closeId=close?close.getAttribute('data-testid')||'dxc'+k:'';if(close)mark(close,closeId);
+    const copy=doc.body.cloneNode(true) as HTMLElement;sanitize(copy,doc.location.origin,false);for(const node of copy.querySelectorAll('[data-dx-stamp]'))node.removeAttribute('data-dx-stamp');
+    const result=await undo(candidate,()=>missing()>=before,close);
+    opened.push({opener:id,...(result.closed?{closer:closeId}:{}),html:copy.innerHTML});
+    if(!result.ok)break;
+    // The page put back may be a fresh drawing: the opener in it gets the same stamp, so the link knows what to click.
+    const again=candidate.isConnected?candidate:candidates().find(el=>key(el)===candidateKey);if(again)mark(again,id);
+    restamp();
+   }else{
+    // Nothing we need appeared: undo whatever the click opened, and stop if the page can't be put back.
+    await pause(settle);
+    const plain=(html:string)=>html.replace(/ data-(testid|dx-stamp)="[^"]*"/g,''),same=()=>plain(doc.body.innerHTML)===plain(bodyBefore);
+    if(!(await undo(candidate,same,closeControl())).ok)break;
+   }
+  }
  }
  restamp();
- return {variants,cleanup};
+ // Each change's stamp, for the link to find its element in the recorded states, even where it isn't on the page as shared.
+ const stamps:Record<string,string>={};for(const [locator,id] of locators)stamps[keyOf(locator)]=id;
+ return {variants,opened,stamps,cleanup};
 }
-export function publicSnapshot(doc:Document,workflow:Workflow,owned:Map<string,HTMLElement>,mask:boolean,pageURL:string,stateId?:string,copies:PageCopy[]=[],native:NativeVariant[]=[]):PublicSnapshot{
+export function publicSnapshot(doc:Document,workflow:Workflow,owned:Map<string,HTMLElement>,mask:boolean,pageURL:string,stateId?:string,copies:PageCopy[]=[],native:NativeVariant[]=[],opened:OpenedState[]=[],recorded:Record<string,string>={}):PublicSnapshot{
  const published=structuredClone(fromPage(workflow,pageURL,stateId)),here=published.entry;
  // Screens on other app pages open from the copies kept of those pages; this page is copied now.
  const pages=new Map(copies.filter(copy=>copy.workflowId===workflow.id&&copy.page!==here&&published.states.some(state=>state.id===copy.page)&&!samePage(copy.url,pageURL)).map(copy=>[copy.page,copy]));
@@ -190,14 +257,18 @@ export function publicSnapshot(doc:Document,workflow:Workflow,owned:Map<string,H
  // A viewer needs neither the conversation that built this nor pictures of the real screens.
  delete published.assistantMemory;delete published.projectContext;for(const state of published.states)delete state.screen;
  // Stamps go on before masking, which takes the words that find each element out of the link.
+ // Recorded stamps first, from before this page's copy rewrites anything; the copy's own stamps then win where they exist.
+ if(opened.length||native.length)eachLocator(onPage(here),locator=>{const id=recorded[keyOf(locator)];if(id&&!locator.owned)locator.attrs={...locator.attrs,'data-testid':id};});
  const {html:main,stamps}=stampAndCopy(doc,onPage(here),owned,mask,workflow.name);
  for(const [locator,id] of stamps)locator.attrs={'data-testid':id};
+ if(opened.length||native.length)eachLocator(onPage(here),locator=>{if(!locator.owned&&locator.attrs['data-testid']?.startsWith('dxo'))locator.attrs={'data-testid':locator.attrs['data-testid']};});
  const real=new Set<string>();
  if(mask){const walk=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);for(let node=walk.nextNode();node;node=walk.nextNode()){const text=node.textContent?.trim();if(text&&!node.parentElement?.closest('[data-dx-ignore],[data-dx-owned],script,style'))real.add(text);}}
  // Other pages go in as inert templates, as many as fit; a page that doesn't fit is left out like one never copied.
  const encoder=new TextEncoder(),limit=MAX_SNAPSHOT_BYTES-JSON.stringify(published).length;let html=main,bytes=encoder.encode(main).length;const included=new Set<string>(),extra:string[]=[];
  if(bytes>limit)throw new Error('This page is too large to publish. Hide large sections first.');
  for(const [page,copy] of pages){const part=pageTemplate(doc,copy,mask,real),size=encoder.encode(part).length;if(bytes+size>limit)continue;extra.push(part);bytes+=size;included.add(page);}
+ for(const state of opened){const part=openedTemplate(doc,state,mask,real),size=encoder.encode(part).length;if(bytes+size>limit)continue;extra.push(part);bytes+=size;}
  for(const variant of native){const part=nativeTemplate(doc,variant,mask,real),size=encoder.encode(part).length;if(bytes+size>limit)continue;extra.push(part);bytes+=size;}
  if(extra.length){const at=html.toLowerCase().lastIndexOf('</body>');html=at<0?html+extra.join(''):html.slice(0,at)+extra.join('')+html.slice(at);}
  if(mask){

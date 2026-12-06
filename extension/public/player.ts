@@ -73,6 +73,32 @@ function nativeSwitches(){
   }
  },{capture:true,signal:stop.signal});
 }
+/** States the app opened in place (a card opening its details), recorded before sharing: a click on the opener shows that state, and its close control or Escape goes back. */
+function openedStates(){
+ const states=new Map<string,{html:string;closer?:string}>();
+ for(const template of [...document.querySelectorAll<HTMLTemplateElement>('template[data-wandel-open]')]){
+  const opener=template.dataset.opener||'';template.remove();if(!opener)continue;
+  const holder=document.createElement('div');holder.append(template.content.cloneNode(true));states.set(opener,{html:holder.innerHTML,...(template.dataset.closer?{closer:template.dataset.closer}:{})});
+ }
+ if(!states.size)return;
+ const body=()=>[...document.body.childNodes].filter(node=>!(node instanceof HTMLScriptElement));
+ // The page as shared, before the prototype's changes are drawn on it; they are drawn again when it comes back.
+ const clean=body().map(n=>n instanceof Element?n.outerHTML:n.textContent||'').join('');let open=false,closer:string|undefined;
+ const show=(html:string)=>{for(const node of body())node.remove();document.body.insertAdjacentHTML('afterbegin',html);window.scrollTo?.(0,0);};
+ const back=()=>{if(!open)return;show(clean);open=false;closer=undefined;};
+ document.addEventListener('click',event=>{
+  // While a recorded state is open, its own close control goes back, even after a switch inside it redrew that control.
+  const button=event.target instanceof Element?event.target.closest('button,[role=button]'):null;
+  if(open&&button&&/^(close|back|done|collapse|hide|×|✕|x)$|\b(close|go back|collapse)\b/i.test((button.getAttribute('aria-label')||button.textContent||'').trim())){event.preventDefault();back();return;}
+  for(let node=event.target instanceof Element?event.target:null;node;node=node.parentElement){
+   const id=node.getAttribute('data-testid');if(!id)continue;
+   if(open&&id===closer){event.preventDefault();back();return;}
+   const state=states.get(id);if(!state)continue;
+   open=true;closer=state.closer;show(state.html);event.preventDefault();return;
+  }
+ },true);
+ document.addEventListener('keydown',event=>{if(event.key==='Escape')back();},true);
+}
 async function start(){
  const source=document.getElementById('wandel-public');if(!source)return;
  const record=RecordSchema.parse({draft:JSON.parse(source.textContent||'null'),enabled:true,currentVersion:0,versions:[]});source.remove();
@@ -83,7 +109,7 @@ async function start(){
   pages.keep(here);session.destroy();showPage(pages.page(url)!);here=pages.page(url)!;nativeSwitches();
   session=new Session(document.body,repository,new URL(url),{viewer:true,liveNavigation:pages});await session.init();session.subscribe(()=>paint());paint();
  });
- nativeSwitches();let here=currentPage(first);
+ nativeSwitches();openedStates();let here=currentPage(first);
  session=new Session(document.body,repository,new URL(first),{viewer:true,liveNavigation:pages});
  await session.init();await session.dispatch({type:'loadRecord',record});await session.dispatch({type:'replay'});
  paint=bar(()=>session,workflow,pages);session.subscribe(()=>paint());paint();
