@@ -2,7 +2,7 @@ import {mountPrototypePage,mountChartSection} from './prototypePage';
 import {repeatPeers} from './repeats';
 import {mountBlock,blockInteract} from './block';
 import {fill,fieldOf,dataClick,syncBlocks,passes} from './blockData';
-import {Behaviors,safeDeclarations,choiceLabels} from './behavior';
+import {Behaviors,safeDeclarations,choiceLabels,rowPath,atRowPath,selectRows} from './behavior';
 import {applyArrangement} from './arrangement';
 import {placeBelow,restoreInsertionStyles,type InsertionStyle} from './insertionPlacement';
 import {applyTheme,restoreTheme,type ThemeStyle} from './theme';
@@ -33,6 +33,7 @@ export class Renderer {
     const key=this.bindings.get(input);return key?{key,value:input instanceof HTMLInputElement&&['checkbox','radio'].includes(input.type)?String(input.checked):input.value.slice(0,300)}:undefined;
   }
   updateData(data:Record<string,string>){
+    this.data=data;
     for(const el of this.owned.values()){
       const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n:Node|null;
       while((n=walk.nextNode()))if(n instanceof Text&&/\{\{[a-zA-Z][a-zA-Z0-9_.]*\}\}/.test(n.data)&&!n.parentElement?.closest('[data-dx-clone-of]'))this.templates.set(n,n.data);
@@ -108,6 +109,9 @@ export class Renderer {
     const input=target.querySelector<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('input,textarea,select');if(input){if(!(input instanceof HTMLSelectElement))input.placeholder=text;input.setAttribute('aria-label',text);}
   }
   readonly behaviors=new Behaviors();
+  /** Called after a behavior stores a prototype value, so the session can share it. */
+  onDataSet?:()=>void;
+  private wireValues(){this.behaviors.data=()=>this.data;this.behaviors.onSet=(key,value)=>{this.data[key]=value;this.updateData(this.data);this.onDataSet?.();};}
   reset() {
     this.behaviors.reset();clearExpectations();
     for(const cleanup of this.widgetCleanup.values())cleanup();this.widgetCleanup.clear();
@@ -143,6 +147,7 @@ export class Renderer {
     }
   }
   private data:Record<string,string>={};
+  private valuesWired=this.wireValues();
   reconcile(w:Workflow,stateId:string,data:Record<string,string>=Object.fromEntries((w.variables||[]).map(v=>[v.key,v.value]))):string[] {
     this.data=data;
     const errors:string[]=[];
@@ -237,12 +242,16 @@ export class Renderer {
    * a requested hide keeps it hidden; a load-time hide that nothing ever reverses is reported. */
   private recordExpectations(chain:Workflow['states']){
     const revealed=new Set<HTMLElement>(),hiddenLater=new Set<HTMLElement>(),hiddenAtLoad=new Set<HTMLElement>();
+    // Values a click stores (a mode a menu item starts): a load-time hide that depends on one of them is undone by that click.
+    const setKeys=new Set<string>([...this.bindings.values()]);
+    for(const state of chain)for(const op of state.operations)if(op.kind==='behavior'&&op.event!=='load')for(const effect of op.effects)if(effect.action==='set')setKeys.add((effect.value||'').split('=')[0].trim());
     for(const state of chain)for(const op of state.operations){
       if(op.kind!=='behavior')continue;
       for(const effect of op.effects){
         if(effect.action!=='show'&&effect.action!=='hide'&&effect.action!=='toggle')continue;
         const el=resolve(effect.target,this.root,this.owned);if(!el)continue;
-        if(op.event==='load'){if(effect.action!=='show')hiddenAtLoad.add(el);}
+        if(op.event==='load'&&op.when?.key&&setKeys.has(op.when.key))revealed.add(el);
+        else if(op.event==='load'){if(effect.action!=='show')hiddenAtLoad.add(el);}
         else if(effect.action==='hide')hiddenLater.add(el);else revealed.add(el);
       }
     }
@@ -318,8 +327,26 @@ export class Renderer {
       if(original){const container=op.container?resolve(op.container,this.root,this.owned)||undefined:undefined;const labels=op.labels.map(label=>resolve(label,this.root,this.owned)||atStructure(label,this.root)).filter((el):el is HTMLElement=>!!el&&!el.closest('[role=listbox],[role=menu],[role=option],[role=menuitemradio]'));this.behaviors.addChoice(op.group,{original,container,item:target,carrier,text:op.text,originalText:op.originalText,background:op.background,labels:labels.length?labels:container?choiceLabels(this.root,container,[op.originalText,op.text]):[]});}
       this.applied.set(op.id,{target});return;
     }
+    if(op.kind==='select'){
+      // A checkbox at the start of every row like the target. Effects aimed inside one row with this group land on every ticked row.
+      const rows=repeatPeers(target,this.root);if(!rows.includes(target))rows.unshift(target);
+      const boxes:HTMLElement[]=[];
+      rows.forEach((row,index)=>{if(selectRows(row,op.group).length||row.closest('[data-dx-select-row]'))return;
+        const box=document.createElement('input');box.type='checkbox';box.dataset.dxSelect=op.group;box.dataset.dxOwned='select:'+op.id+':'+index;box.setAttribute('aria-label','Select');
+        box.style.cssText='margin:0 8px 0 0;vertical-align:middle;width:16px;height:16px;cursor:pointer;flex:none;';
+        box.addEventListener('click',event=>event.stopPropagation());
+        const before=row.getAttribute('data-dx-select-row');row.prepend(box);row.dataset.dxSelectRow=op.group;boxes.push(box);
+        this.applied.set(index?op.id+'#'+index:op.id,{target:row,node:box,attributes:[{key:'data-dx-select-row',before,after:op.group}]});});
+      if(op.when){const {key,is,present}=op.when;for(const box of boxes)box.style.setProperty('display','none');
+        this.behaviors.follow(boxes.map(el=>({action:'show' as const,el})),op.id,data=>passes({key,is:is??null},data)===present);}
+      return;
+    }
     if(op.kind==='behavior'){
-      const effects=op.effects.map(effect=>{const el=this.onPeer(resolve(effect.target,this.root,this.owned));if(!el)throw new Error('An element this behavior changes is missing.');return {action:effect.action,el,...(effect.value!==undefined?{value:effect.value}:{}),...(effect.seconds?{seconds:effect.seconds}:{}),...(effect.look?{look:effect.look}:{})};});
+      const effects=op.effects.map(effect=>{const found=this.onPeer(resolve(effect.target,this.root,this.owned)),el=found&&effect.path?atRowPath(found,effect.path):found;if(!el)throw new Error('An element this behavior changes is missing.');
+        // Aimed inside a row with checkboxes: remember where in the row, so it lands on each ticked row.
+        // (A later change may add the checkboxes; then the spot is found on the first click.)
+        let path:number[]|undefined;if(effect.group&&effect.action!=='select'){const row=el.closest<HTMLElement>('[data-dx-select-row]');if(row?.dataset.dxSelectRow===effect.group)path=rowPath(row,el);}
+        return {action:effect.action,el,...(effect.value!==undefined?{value:effect.value}:{}),...(effect.seconds?{seconds:effect.seconds}:{}),...(effect.look?{look:effect.look}:{}),...(effect.group?{group:effect.group}:{}),...(path?{path}:{})};});
       // A conditional click is taken over only when its condition holds; otherwise the page's own click runs untouched.
       if(op.when?.key){const {key,is,present}=op.when;this.behaviors.follow(effects,op.id,data=>passes({key,is:is??null},data)===present);this.applied.set(op.id,{target});return;}
       const when=op.when,holds=when?()=>{const on=when.target?!!resolve(when.target,this.root,this.owned)?.getClientRects().length:(this.root.textContent||'').toLowerCase().includes(when.text!.toLowerCase());return on===when.present;}:undefined;
@@ -389,7 +416,7 @@ export class Renderer {
   }
   captureClick=(event:MouseEvent)=>{
     // Tiles, choices and disclosures inside composed blocks keep local prototype state.
-    const behaviors=this.behaviors.forClick(event.composedPath()[0] instanceof Element?event.composedPath()[0] as Element:event.target as Element);if(behaviors){event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.behaviors.run(b.effects,b.key);return;}
+    const origin=event.composedPath()[0] instanceof Element?event.composedPath()[0] as Element:event.target as Element,behaviors=this.behaviors.forClick(origin);if(behaviors){if(!Behaviors.keepsDefault(origin))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.behaviors.run(b.effects,b.key);return;}
     // A tab or menu item also follows its connection, if it has one, after showing its new state.
     if(blockInteract(event.target)&&!(event.target instanceof Element&&event.target.closest('[data-dx-tab],[data-dx-menu-item]'))){event.preventDefault();event.stopImmediatePropagation();return;}
     // One tab or menu item of a composed part is its own source; the session falls back to the whole part.

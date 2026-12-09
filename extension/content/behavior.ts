@@ -1,7 +1,17 @@
 import {remoteCss} from './customMarkup';
 import {appToastLook} from './appToast';
+import {fill} from './blockData';
 /** General prototype behavior: when something happens on one element, show, hide, toggle, relabel or restyle others. Every change is reversible from a snapshot. */
-export type Effect={action:'show'|'hide'|'toggle'|'text'|'style'|'choose'|'toast'|'flip';el:HTMLElement;value?:string;seconds?:number;look?:Record<string,string>;of?:HTMLElement[]};
+export type Effect={action:'show'|'hide'|'toggle'|'text'|'style'|'choose'|'toast'|'flip'|'set'|'select';el:HTMLElement;value?:string;seconds?:number;look?:Record<string,string>;of?:HTMLElement[];
+ /** With `path`: the effect lands on the same spot in every row of this group whose checkbox is ticked. With select: the group to tick. */
+ group?:string;path?:number[]};
+/** The rows Wandel put a checkbox on, and each row's checkbox. Wandel's checkbox is left out when counting a row's children, so a spot inside a row is the same in every row. */
+export const selectRows=(root:ParentNode,group:string)=>[...root.querySelectorAll<HTMLElement>('[data-dx-select-row]')].filter(row=>row.dataset.dxSelectRow===group);
+export const selectBox=(row:HTMLElement,group:string)=>[...row.children].find((node):node is HTMLInputElement=>node instanceof HTMLInputElement&&node.dataset.dxSelect===group);
+const rowChildren=(node:Element)=>[...node.children].filter(child=>!(child instanceof HTMLElement&&child.dataset.dxSelect));
+/** Where an element sits inside its row, as child positions. */
+export function rowPath(row:HTMLElement,el:HTMLElement){const path:number[]=[];for(let node:HTMLElement=el;node!==row;node=node.parentElement!)path.unshift(rowChildren(node.parentElement!).indexOf(node));return path;}
+export const atRowPath=(row:HTMLElement,path:number[])=>{let node:Element|undefined=row;for(const index of path)node=node&&rowChildren(node)[index];return node instanceof HTMLElement?node:undefined;};
 /** In a text effect, the element's own wording as it was before Wandel changed it. */
 export const ORIGINAL='{original}';
 /** Collapsed and expanded forms of the arrows and signs a disclosure trigger commonly shows. */
@@ -66,16 +76,31 @@ export class Behaviors{
  private show(el:HTMLElement){el.style.removeProperty('display');if(this.hidden(el))el.style.setProperty('display',/^(span|a|strong|em|b|i|small|label)$/i.test(el.tagName)?'inline':'block','important');}
  /** Receives the elements a behavior just brought on screen, so they are checked once visible. */
  onReveal?:(revealed:HTMLElement[])=>void;
+ /** Prototype values, for an effect whose value names one ({{key}}), and where an effect stores one. */
+ data?:()=>Record<string,string>;onSet?:(key:string,value:string)=>void;
+ private filled(value?:string){return value&&value.includes('{{')?fill(value,this.data?.()||{}):value;}
  run(effects:Effect[],key:string){
   const revealed:HTMLElement[]=[];
+  // An effect for ticked rows lands on the same spot in each of them.
+  effects=effects.flatMap(effect=>{
+   if(!effect.group||effect.action==='select'||effect.action==='set')return [effect];
+   if(!effect.path){const row=effect.el.closest<HTMLElement>('[data-dx-select-row]');if(row?.dataset.dxSelectRow!==effect.group)return [];effect.path=rowPath(row,effect.el);}
+   return selectRows(effect.el.ownerDocument,effect.group).filter(row=>selectBox(row,effect.group!)?.checked).flatMap(row=>{const el=atRowPath(row,effect.path!);return el?[{...effect,el,group:undefined,path:undefined}]:[];});
+  });
   effects.forEach((effect,index)=>{const el=effect.el;if(!el.isConnected)return;this.remember(el);const wasHidden=(effect.action==='show'||effect.action==='toggle')&&this.hidden(el);
-   if(effect.action==='toast'){this.toast(effect.value||'',effect.seconds,effect.look);return;}
+   if(effect.action==='toast'){this.toast(this.filled(effect.value)||'',effect.seconds,effect.look);return;}
+   if(effect.action==='set'){const at=(effect.value||'').indexOf('=');if(at>0)this.onSet?.(effect.value!.slice(0,at).trim(),this.filled(effect.value!.slice(at+1).trim())||'');return;}
+   if(effect.action==='select'){
+    // all, none or toggle: toggle ticks every row unless all are ticked already.
+    const boxes=selectRows(el.ownerDocument,effect.group||'').map(row=>selectBox(row,effect.group!)).filter((box):box is HTMLInputElement=>!!box);
+    const on=effect.value==='all'?true:effect.value==='none'?false:!boxes.every(box=>box.checked);for(const box of boxes)box.checked=on;return;
+   }
    if(effect.action==='hide')el.style.setProperty('display','none','important');
    else if(effect.action==='show')this.show(el);
    else if(effect.action==='toggle'){if(this.hidden(el))this.show(el);else el.style.setProperty('display','none','important');}
    else if(effect.action==='text'){
     // Several labels separated by | take turns: "Show items ▾|Hide items ▴".
-    const labels=(effect.value||'').split('|').map(label=>label.trim()).filter(Boolean);if(!labels.length)return;
+    const labels=(this.filled(effect.value)||'').split('|').map(label=>label.trim()).filter(Boolean);if(!labels.length)return;
     // {original} stands for the element's own wording, so a summary can expand back to all of it.
     if(labels.includes(ORIGINAL)){const shown=this.isOriginal(el)?ORIGINAL:squash(el.textContent||''),at=labels.findIndex(label=>label===shown||squash(label)===shown);this.setWording(el,labels[(at+1)%labels.length]);}
     else{const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let node:Text|null=null;for(let n=walk.nextNode();n;n=walk.nextNode())if((n as Text).data.trim()){node=n as Text;break;}
@@ -184,6 +209,8 @@ export class Behaviors{
  }
  private restore(el:HTMLElement){const before=this.snapshots.get(el);if(!before)return;if(before.css)el.setAttribute('style',before.css);else el.removeAttribute('style');for(const [node,data] of before.texts)if(node.isConnected)node.data=data;for(const [key,value] of before.attrs){if(value===null)el.removeAttribute(key);else el.setAttribute(key,value);}this.snapshots.delete(el);}
  /** The click behaviors of the element a click landed in, nearest first. */
+ /** A radio or checkbox keeps ticking itself when a behavior runs on its click. */
+ static keepsDefault(target:Element|null){const boxes='input[type=radio],input[type=checkbox]';return !!target?.closest(boxes)||!!target?.closest('label')?.querySelector(boxes);}
  forClick(target:Element|null){for(let el=target;el;){const found=this.click.get(el as HTMLElement)?.filter(entry=>!entry.when||entry.when());if(found?.length)return found;const root=el.getRootNode();el=el.parentElement||(root instanceof ShadowRoot?root.host:null);}return null;}
  reset(){this.following=[];this.flipStart=new WeakMap();this.flipText=new WeakMap();this.clearToast();for(const timer of this.choiceTimers)clearTimeout(timer);this.choiceTimers.clear();for(const check of this.addedChecks.values())check.remove();this.addedChecks.clear();this.keys.clear();for(const cleanup of this.cleanups)cleanup();this.cleanups=[];for(const el of [...this.snapshots.keys()].reverse())this.restore(el);this.click.clear();this.styled.clear();this.choices.clear();}
 }

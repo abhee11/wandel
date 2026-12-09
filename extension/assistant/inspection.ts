@@ -33,7 +33,9 @@ export async function resolveInspections(initial:AssistantPlan,context:PageConte
   // One decision pass, with the evidence and the reason for stopping. Never
   // forward an unfinished inspect response to the clarification UI.
   plan=normalizePlan(await options.replan(current,stalled+' A clarify response must include the actual question in question, not an inspection announcement.'));assertActive();
-  if(plan.status==='inspect'||plan.status==='clarify'&&!plan.question?.trim())return {plan:response('answer','I looked through this part of the page but couldn’t work out how to build that from what I can read here, so nothing changed. Try a smaller first step, or describe one example item and what it should show.'),context:current,interrupted:false,exhausted:true};
+  // Give the real reason it stopped, when the last plan said one; never blame the request's wording for it.
+  const why=plan.message?.trim().replace(/\s+/g,' ').slice(0,400);
+  if(plan.status==='inspect'||plan.status==='clarify'&&!plan.question?.trim())return {plan:response('answer',why&&!/^(inspect|looking|let me|i'?ll (inspect|look))/i.test(why)?`Nothing changed yet. Where I got stuck: ${why}`:'Nothing changed yet: I couldn’t find the parts of the page this needs in what I can read here. Point at one example item it should work on, and I’ll build the rest from it.'),context:current,interrupted:false,exhausted:true};
  }
  return {plan,context:current,interrupted:false,exhausted:false};
 }

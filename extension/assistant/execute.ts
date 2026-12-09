@@ -11,7 +11,7 @@ import {findCard} from './card';
 import {captureCopy} from '../content/duplicate';
 import {watched} from '../content/watch';
 import {appToastLook} from '../content/appToast';
-import {safeDeclarations,choiceChecks,choiceLabel,choiceLabels} from '../content/behavior';
+import {safeDeclarations,choiceChecks,choiceLabel,choiceLabels,rowPath} from '../content/behavior';
 import {structureAround,structureOf} from './layoutMap';
 import {neighbourMismatch} from './applyVerified';
 import {isDeferred} from '../content/visibility';
@@ -331,11 +331,22 @@ export function compileAssistant(workflow:Workflow,stateId:string,planInput:unkn
    // A toast belongs to no element of its own; it is carried by the control that shows it, with the app's look when one of its toasts has been seen.
    const look=appToastLook()||undefined;
    // Showing or hiding every line of one container is showing or hiding the container: one effect, and lines added later follow.
-   const effectTargets=(effect:NonNullable<typeof action.effects>[number])=>{const found=(effect.action==='toast'?[action.targets[0]]:effect.targets).map(locate);
-    if(!['show','hide','toggle'].includes(effect.action)||found.length<2||found.some(item=>!(item.node instanceof HTMLElement)||!item.node.isConnected))return found;
+   const ownTarget=(effect:{action:string})=>['toast','set','select'].includes(effect.action);
+   const effectTargets=(effect:NonNullable<typeof action.effects>[number])=>{const found=(ownTarget(effect)?[action.targets[0]]:effect.targets).map(locate);
+    if(!['show','hide','toggle'].includes(effect.action)||effect.group||found.length<2||found.some(item=>!(item.node instanceof HTMLElement)||!item.node.isConnected))return found;
     return coverElements(found.map(item=>item.node as HTMLElement),collector.rootNode).map(node=>found.find(item=>item.node===node)||locateNode(node));};
-   const effects=action.effects.flatMap(effect=>effectTargets(effect).map(found=>({action:effect.action,target:found.locator,...(effect.value!=null?{value:effect.value}:{}),...(effect.action==='toast'?{...(effect.seconds?{seconds:effect.seconds}:{}),...(look?{look}:{})}:{})})));
-   if(action.effects.some(effect=>effect.action!=='toast'&&!effect.targets.length))throw new Error('Say which elements the behavior changes.');
+   // An effect for ticked rows is saved as the example row plus the spot inside it: labels repeat across rows, so the spot itself may not be unique.
+   const rowSpot=(effect:NonNullable<typeof action.effects>[number],node:Node)=>{
+    if(!effect.group||ownTarget(effect)||!(node instanceof HTMLElement))return null;
+    const marked=node.closest<HTMLElement>('[data-dx-select-row]');if(marked?.dataset.dxSelectRow===effect.group)return {row:marked,path:rowPath(marked,node)};
+    const example=plan.actions.find(other=>other.kind==='select'&&other.text?.trim()===effect.group)?.targets[0];if(!example)throw new Error('Add checkboxes for the rows (kind select) before changing the ticked rows.');
+    const exampleNode=locate(example).node;if(!(exampleNode instanceof HTMLElement))return null;
+    const row=[exampleNode,...repeatPeers(exampleNode,collector.rootNode)].find(peer=>peer.contains(node));if(!row)throw new Error('Change something inside one of the rows that get checkboxes.');
+    return {row,path:rowPath(row,node)};};
+   const effects=action.effects.flatMap(effect=>effectTargets(effect).map(found=>{const spot=rowSpot(effect,found.node);return spot?{...found,locator:locateNode(spot.row).locator,path:spot.path}:{...found,path:undefined};}).map(found=>({action:effect.action,target:found.locator,...(found.path?{path:found.path}:{}),...(effect.value!=null?{value:effect.value}:{}),...(effect.group?{group:effect.group}:{}),...(effect.action==='toast'?{...(effect.seconds?{seconds:effect.seconds}:{}),...(look?{look}:{})}:{})})));
+   if(action.effects.some(effect=>!ownTarget(effect)&&!effect.targets.length))throw new Error('Say which elements the behavior changes.');
+   if(action.effects.some(effect=>effect.action==='set'&&!/^[A-Za-z_][\w.]*\s*=/.test(effect.value||'')))throw new Error('A set effect needs a value like mode=correcting.');
+   if(action.effects.some(effect=>effect.action==='select'&&(!effect.group||!['all','none','toggle'].includes(effect.value||''))))throw new Error('A select effect needs the checkbox group and all, none or toggle.');
    if(effects.length>MAX_BEHAVIOR_EFFECTS)throw new Error(`One click would have to change ${effects.length} separate elements, more than the ${MAX_BEHAVIOR_EFFECTS} I can handle. Point it at the section that holds them instead.`);
    if(action.effects.some(effect=>effect.action==='toast'&&!effect.value?.trim()))throw new Error('Say what the toast should say.');
    const condition=action.condition,when=condition&&(condition.key?.trim()||condition.ref||condition.text?.trim())?{...(condition.key?.trim()?{key:condition.key.trim(),...(condition.is!=null?{is:condition.is}:{})}:condition.ref?{target:locate(condition.ref).locator}:{text:condition.text!.trim()}),present:condition.present}:undefined;
@@ -343,6 +354,12 @@ export function compileAssistant(workflow:Workflow,stateId:string,planInput:unkn
    if(when&&!byValue&&(action.event||'click')!=='click')throw new Error('Only a click can depend on a condition.');
    if(byValue&&action.event!=='load')throw new Error('A value condition needs the load event.');
    for(const target of targets)add({id:uid(),kind:'behavior',target:target.locator,...mark,event:action.event||'click',...(when?{when}:{}),effects});
+  }else if(action.kind==='select'){
+   // A checkbox on every row like the target; behaviors then act on the ticked rows through the same group.
+   const group=(action.text||'').trim();if(!/^[\w-]{1,60}$/.test(group))throw new Error('Name the checkbox group in text, such as turns.');
+   if(targets.length!==1)throw new Error('Choose one example row for the checkboxes.');
+   const condition=action.condition,when=condition?.key?.trim()?{key:condition.key.trim(),...(condition.is!=null?{is:condition.is}:{}),present:condition.present}:undefined;
+   add({id:uid(),kind:'select',target:targets[0].locator,group,...(when?{when}:{})});
   }else if(action.kind==='connect'&&action.destination&&/^e_/.test(action.destination)){
    // An existing application control as the destination: clicks on the trigger are forwarded to it, so its real modal, menu or action runs.
    if(targets.length!==1)throw new Error('Choose one trigger.');const host=locate(action.destination);

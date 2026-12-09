@@ -1,3 +1,4 @@
+import {Behaviors} from './behavior';
 import {holdCopy,clearCopy} from './tabClipboard';
 import {showSharedNotice,clearSharedNotice,signInPage,sharedLeftKey} from './sharedNotice';
 import type {SharedWait} from '../shared/liveNavigation';
@@ -93,6 +94,7 @@ export class Session {
   constructor(public root:HTMLElement,public repository:Repository,public url:URL, private options:{ historyStore?:{read(id:string):Promise<unknown>;write(id:string,value:unknown):Promise<void>};assistantEnabled?:boolean;liveNavigation?:LiveNavigation;connectionViewport?:()=>{width:number;height:number};externalConnections?:boolean;requestConnections?:()=>void|Promise<void>;directSelection?:boolean;requestSectionChat?:(rect:DOMRect,label:string)=>void;requestSave?:()=>void;viewer?:boolean;pageCopies?:{write(copy:PageCopy):Promise<void>;read(workflowId:string):Promise<PageCopy[]>};requestSignIn?:()=>Promise<void>;requestClose?:()=>Promise<void>;requestPlan?:(prompt:string,selection:Selection)=>Promise<unknown> } = {}) {
     this.projectionActive=!!options.directSelection;this.workflow=createWorkflow(url);this.stateId=this.workflow.entry;
     this.renderer=new Renderer(root,id=>this.click(id),id=>{if(this.runningConnections)this.click(id);else{const node=this.renderer.owned.get(id);if(node)this.select(node);}});
+    this.renderer.onDataSet=()=>{if(this.runningConnections)publishShared(this.replayData);};
     this.renderer.onReveal=issues=>this.revealed(issues);
     document.addEventListener('visibilitychange',this.checkStale);window.addEventListener('focus',this.checkStale);
     for(const type of behindModal)window.addEventListener(type,this.modalGuard,true);
@@ -414,7 +416,7 @@ export class Session {
       if(closer&&modalId&&/^(cancel|close|done|dismiss|not now|stop|×|✕|✖|x)$/i.test((closer.getAttribute('aria-label')||closer.textContent||'').trim())&&this.workflow.edges.some(edge=>edge.from===this.stateId&&edge.source==='modal:'+modalId+':close')){event.preventDefault();event.stopImmediatePropagation();this.click('modal:'+modalId+':close');return;}
       // A prototype behavior on the clicked element (expand, collapse, reveal, relabel) runs in place of the page's own click.
       const clicked=event.composedPath()[0] instanceof Element?event.composedPath()[0] as Element:target;
-      const behaviors=this.renderer.behaviors.forClick(clicked);if(behaviors){event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.renderer.behaviors.run(b.effects,b.key);
+      const behaviors=this.renderer.behaviors.forClick(clicked);if(behaviors){if(!Behaviors.keepsDefault(clicked))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.renderer.behaviors.run(b.effects,b.key);
         // The app's own option of a switcher Wandel extended (General beside a copied Test) goes back to its screen from a screen a copy opened.
         const group=this.renderer.behaviors.groupFor(clicked),siblings=group?this.siblingSources('',group):[],self=this.renderer.sourcesFor(clicked).find(source=>siblings.includes(source))||'',back=group?this.returnThrough(siblings,self):undefined;if(back)this.click(back.source,'click',back);
         return;}

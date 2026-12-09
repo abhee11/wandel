@@ -12,7 +12,7 @@ export function normalizePlan(input:unknown):AssistantPlan{
   required:a.kind==='create'&&a.element==='field'?a.required:undefined,
   options:a.kind==='create'&&a.element==='field'?a.options:undefined,
   radioGroup:a.kind==='create'&&a.element==='field'?a.radioGroup:undefined,
-  text:['create','duplicate','text','default','icon','tooltip','iconOnly','connect'].includes(a.kind)?a.text:null,
+  text:['create','duplicate','text','default','icon','tooltip','iconOnly','connect','select'].includes(a.kind)?a.text:null,
   // A paste names a team library component in description (library:<id>); a duplicate's description is its new text.
   description:a.kind==='duplicate'||a.kind==='paste'&&a.description?.startsWith('library:')?a.description:null,
   labels:['duplicate','choices'].includes(a.kind)?a.labels:[],
