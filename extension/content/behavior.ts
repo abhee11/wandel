@@ -2,7 +2,7 @@ import {remoteCss} from './customMarkup';
 import {appToastLook} from './appToast';
 import {fill} from './blockData';
 /** General prototype behavior: when something happens on one element, show, hide, toggle, relabel or restyle others. Every change is reversible from a snapshot. */
-export type Effect={action:'show'|'hide'|'toggle'|'text'|'style'|'choose'|'toast'|'flip'|'set'|'select';el:HTMLElement;value?:string;seconds?:number;look?:Record<string,string>;of?:HTMLElement[];
+export type Effect={action:'show'|'hide'|'toggle'|'text'|'style'|'choose'|'toast'|'flip'|'set'|'select'|'edit';el:HTMLElement;value?:string;seconds?:number;look?:Record<string,string>;of?:HTMLElement[];
  /** With `path`: the effect lands on the same spot in every row of this group whose checkbox is ticked. With select: the group to tick. */
  group?:string;path?:number[]};
 /** The rows Wandel put a checkbox on, and each row's checkbox. Wandel's checkbox is left out when counting a row's children, so a spot inside a row is the same in every row. */
@@ -71,7 +71,7 @@ export class Behaviors{
  }
  private clearToast(){clearTimeout(this.toastTimer);this.toastNode?.remove();this.toastNode=null;}private cleanups:(()=>void)[]=[];
  /** Keeps an element's inline style and text as they were before the first behavior touched it. */
- private remember(el:HTMLElement){if(!this.snapshots.has(el)){const texts:[Text,string][]=[];const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);for(let n=walk.nextNode();n;n=walk.nextNode())texts.push([n as Text,(n as Text).data]);this.snapshots.set(el,{css:el.getAttribute('style')||'',texts,attrs:['aria-selected','aria-checked','aria-label','aria-expanded','role'].map(key=>[key,el.getAttribute(key)])});}}
+ private remember(el:HTMLElement){if(!this.snapshots.has(el)){const texts:[Text,string][]=[];const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);for(let n=walk.nextNode();n;n=walk.nextNode())texts.push([n as Text,(n as Text).data]);this.snapshots.set(el,{css:el.getAttribute('style')||'',texts,attrs:['aria-selected','aria-checked','aria-label','aria-expanded','role','contenteditable','spellcheck'].map(key=>[key,el.getAttribute(key)])});}}
  private hidden(el:HTMLElement){return getComputedStyle(el).display==='none';}
  private show(el:HTMLElement){el.style.removeProperty('display');if(this.hidden(el))el.style.setProperty('display',/^(span|a|strong|em|b|i|small|label)$/i.test(el.tagName)?'inline':'block','important');}
  /** Receives the elements a behavior just brought on screen, so they are checked once visible. */
@@ -89,6 +89,7 @@ export class Behaviors{
   });
   effects.forEach((effect,index)=>{const el=effect.el;if(!el.isConnected)return;this.remember(el);const wasHidden=(effect.action==='show'||effect.action==='toggle')&&this.hidden(el);
    if(effect.action==='toast'){this.toast(this.filled(effect.value)||'',effect.seconds,effect.look);return;}
+   if(effect.action==='edit'){this.makeEditable(el,effect.value||key);return;}
    if(effect.action==='set'){const at=(effect.value||'').indexOf('=');if(at>0)this.onSet?.(effect.value!.slice(0,at).trim(),this.filled(effect.value!.slice(at+1).trim())||'');return;}
    if(effect.action==='select'){
     // all, none or toggle: toggle ticks every row unless all are ticked already.
@@ -118,8 +119,22 @@ export class Behaviors{
  }
  /** Effects that follow a prototype value: they apply while it matches and undo when it stops. */
  private following:{effects:Effect[];key:string;test:(data:Record<string,string>)=>boolean;on:boolean}[]=[];
- follow(effects:Effect[],key:string,test:(data:Record<string,string>)=>boolean){if(this.keys.has(key))return;this.keys.add(key);this.following.push({effects,key,test,on:false});}
- syncFollowing(data:Record<string,string>){for(const entry of this.following){const on=entry.test(data);if(on===entry.on)continue;entry.on=on;if(on)this.run(entry.effects,entry.key);else{for(const effect of entry.effects)this.restore(effect.el);entry.effects.forEach((_,index)=>this.styled.delete(entry.key+':'+index));}}}
+ follow(effects:Effect[],key:string,test:(data:Record<string,string>)=>boolean){if(this.keys.has(key))return;this.keys.add(key);for(const effect of effects)if(effect.action==='edit')this.edits.set(effect.el,effect.value||key);this.following.push({effects,key,test,on:false});}
+ syncFollowing(data:Record<string,string>){for(const entry of this.following){const on=entry.test(data);if(on===entry.on)continue;entry.on=on;if(on)this.run(entry.effects,entry.key);else{for(const effect of entry.effects)this.restore(effect.el);entry.effects.forEach((_,index)=>this.styled.delete(entry.key+':'+index));}}
+  this.showEdits(data);}
+ /** Text made editable in place: what was typed is kept as a prototype value and shown again after editing ends or the page redraws. */
+ private edits=new Map<HTMLElement,string>();
+ private makeEditable(el:HTMLElement,key:string){
+  this.edits.set(el,key);el.setAttribute('contenteditable','plaintext-only');if(el.contentEditable!=='plaintext-only')el.setAttribute('contenteditable','true');el.setAttribute('spellcheck','true');
+  // The same look, with a quiet outline so it reads as editable.
+  el.style.setProperty('outline','1px dashed color-mix(in srgb, currentColor 35%, transparent)');el.style.setProperty('outline-offset','4px');el.style.setProperty('cursor','text');
+  if(el.dataset.dxEditKey)return;el.dataset.dxEditKey=key;
+  const save=()=>{if(el.isContentEditable)this.onSet?.(el.dataset.dxEditKey!,(el.innerText??el.textContent??'').replace(/\n{3,}/g,'\n\n').trim().slice(0,5000));};
+  const stop=(event:Event)=>{if(el.isContentEditable)event.stopPropagation();};
+  el.addEventListener('input',save);el.addEventListener('blur',save);for(const type of ['click','keydown','keyup','pointerdown'])el.addEventListener(type,stop);
+  this.cleanups.push(()=>{el.removeEventListener('input',save);el.removeEventListener('blur',save);for(const type of ['click','keydown','keyup','pointerdown'])el.removeEventListener(type,stop);delete el.dataset.dxEditKey;this.edits.delete(el);});
+ }
+ private showEdits(data:Record<string,string>){for(const [el,key] of this.edits){if(!el.isConnected||el.ownerDocument.activeElement===el||!Object.hasOwn(data,key))continue;if((el.textContent||'')!==data[key])el.textContent=data[key];}}
  /** Registers a behavior; load effects run at once, hover effects undo themselves when the pointer leaves. */
  add(source:HTMLElement,event:'click'|'hover'|'load',effects:Effect[],key:string,when?:()=>boolean){
   // A page re-render applies operations again; a behavior registers once until the next reset, so a list the user expanded stays expanded.
@@ -212,5 +227,5 @@ export class Behaviors{
  /** A radio or checkbox keeps ticking itself when a behavior runs on its click. */
  static keepsDefault(target:Element|null){const boxes='input[type=radio],input[type=checkbox]';return !!target?.closest(boxes)||!!target?.closest('label')?.querySelector(boxes);}
  forClick(target:Element|null){for(let el=target;el;){const found=this.click.get(el as HTMLElement)?.filter(entry=>!entry.when||entry.when());if(found?.length)return found;const root=el.getRootNode();el=el.parentElement||(root instanceof ShadowRoot?root.host:null);}return null;}
- reset(){this.following=[];this.flipStart=new WeakMap();this.flipText=new WeakMap();this.clearToast();for(const timer of this.choiceTimers)clearTimeout(timer);this.choiceTimers.clear();for(const check of this.addedChecks.values())check.remove();this.addedChecks.clear();this.keys.clear();for(const cleanup of this.cleanups)cleanup();this.cleanups=[];for(const el of [...this.snapshots.keys()].reverse())this.restore(el);this.click.clear();this.styled.clear();this.choices.clear();}
+ reset(){this.following=[];this.edits.clear();this.flipStart=new WeakMap();this.flipText=new WeakMap();this.clearToast();for(const timer of this.choiceTimers)clearTimeout(timer);this.choiceTimers.clear();for(const check of this.addedChecks.values())check.remove();this.addedChecks.clear();this.keys.clear();for(const cleanup of this.cleanups)cleanup();this.cleanups=[];for(const el of [...this.snapshots.keys()].reverse())this.restore(el);this.click.clear();this.styled.clear();this.choices.clear();}
 }

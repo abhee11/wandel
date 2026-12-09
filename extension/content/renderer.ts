@@ -266,6 +266,13 @@ export class Renderer {
     const inputs=[...view.querySelectorAll<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('[data-dx-field]')].filter(input=>!input.closest('form')||input.closest('form')===button?.closest('form'));
     for(const input of inputs){if(!input.checkValidity()){input.setAttribute('aria-invalid','true');input.reportValidity();return false;}input.removeAttribute('aria-invalid');}return true;
   }
+  /** The repeated item an element belongs to (one clip, one card): the largest ancestor holding no other item like it, else the nearest ancestor with a heading. */
+  private itemOf(el:HTMLElement):HTMLElement{
+    const peers=repeatPeers(el,this.root,200,2).filter(peer=>peer!==el);let node=el;
+    if(peers.length){while(node.parentElement&&node.parentElement!==this.root&&!peers.some(peer=>node.parentElement!.contains(peer)))node=node.parentElement;return node;}
+    for(let up=el.parentElement;up&&up!==this.root;up=up.parentElement)if(up.querySelector('h1,h2,h3,h4,h5,h6,[role=heading]'))return up;
+    return this.root;
+  }
   /** While an "every item" change is copied to one item, effects on the example item (or inside it) land on that item instead. */
   private peerOf:{from:HTMLElement;to:HTMLElement}|null=null;
   private onPeer(el:HTMLElement|null){const swap=this.peerOf;if(!el||!swap||!swap.from.contains(el))return el;
@@ -274,7 +281,7 @@ export class Renderer {
   private apply(op:Operation,target:HTMLElement,boundAnchor?:HTMLElement,bindings=new Map<Locator,HTMLElement>()) {
     // "Every item": the same change on each repeated item like the target, found now, so items the context never listed are included.
     if((op.kind==='style'||op.kind==='css'||op.kind==='behavior')&&op.every){
-      repeatPeers(target,this.root).forEach((peer,index)=>{if(peer===target)return;const id=op.id+'~'+index,prior=this.applied.get(id);if(prior?.target===peer&&peer.isConnected)return;
+      repeatPeers(target,this.root,200,2).forEach((peer,index)=>{if(peer===target)return;const id=op.id+'~'+index,prior=this.applied.get(id);if(prior?.target===peer&&peer.isConnected)return;
         this.peerOf={from:target,to:peer};try{this.apply({...op,id,every:undefined} as Operation,peer,boundAnchor,bindings);}catch{/* one unusual item does not stop the rest */}finally{this.peerOf=null;}});
     }
     if(op.kind==='theme'){this.applied.set(op.id,{target,theme:applyTheme(target,op.theme)});return;}
@@ -349,7 +356,13 @@ export class Renderer {
         return {action:effect.action,el,...(effect.value!==undefined?{value:effect.value}:{}),...(effect.seconds?{seconds:effect.seconds}:{}),...(effect.look?{look:effect.look}:{}),...(effect.group?{group:effect.group}:{}),...(path?{path}:{})};});
       // A conditional click is taken over only when its condition holds; otherwise the page's own click runs untouched.
       if(op.when?.key){const {key,is,present}=op.when;this.behaviors.follow(effects,op.id,data=>passes({key,is:is??null},data)===present);this.applied.set(op.id,{target});return;}
-      const when=op.when,holds=when?()=>{const on=when.target?!!resolve(when.target,this.root,this.owned)?.getClientRects().length:(this.root.textContent||'').toLowerCase().includes(when.text!.toLowerCase());return on===when.present;}:undefined;
+      // A load behavior with an element or words to look for follows the page: it applies while they are on screen, checked again whenever the page changes.
+      // Words are looked for inside the same item (one clip, one card), so each item follows its own state, such as its own Edit mode.
+      const when=op.when,scope=op.event==='load'&&when?.text?this.itemOf(target):this.root;
+      const holds=when?()=>{const on=when.target?!!resolve(when.target,this.root,this.owned)?.getClientRects().length:(scope.isConnected?scope:this.root).textContent!.toLowerCase().includes(when.text!.toLowerCase());return on===when.present;}:undefined;
+      // Each item keeps its own edited text.
+      const suffix=op.id.includes('~')?op.id.slice(op.id.indexOf('~')):'';if(suffix)for(const effect of effects)if(effect.action==='edit'&&effect.value)effect.value+=suffix;
+      if(op.event==='load'&&holds){this.behaviors.follow(effects,op.id,()=>holds());this.applied.set(op.id,{target});return;}
       this.behaviors.add(target,op.event,effects,op.id,holds);this.applied.set(op.id,{target});return;
     }
     // A connected page element shows the pointer a link would; the reset restores its own cursor.

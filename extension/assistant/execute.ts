@@ -112,8 +112,8 @@ export function compileAssistant(workflow:Workflow,stateId:string,planInput:unkn
  });
  for(const action of plan.actions){
   // Every item of a repeated list: one example per set of peers; the page applies it to the rest, so no item is reached twice.
-  const every=!!action.everyMatch&&['style','css','behavior'].includes(action.kind)&&(action.kind!=='behavior'||action.event!=='load');
-  const located=action.targets.map(locate),targets=every?located.filter((target,index)=>!located.slice(0,index).some(prior=>repeatPeers(prior.node,collector.rootNode).includes(target.node))):located;
+  const every=!!action.everyMatch&&['style','css','behavior'].includes(action.kind)&&(action.kind!=='behavior'||action.event!=='load'||!!action.condition?.text?.trim()||!!action.effects?.some(effect=>effect.action==='edit'));
+  const located=action.targets.map(locate),targets=every?located.filter((target,index)=>!located.slice(0,index).some(prior=>repeatPeers(prior.node,collector.rootNode,200,2).includes(target.node))):located;
   const mark=every?{every:true as const}:{};
   const styleReference=action.styleRef?collector.get(action.styleRef,true):null;
   const appearance=styleReference?readStyle(styleReference):undefined;
@@ -345,13 +345,16 @@ export function compileAssistant(workflow:Workflow,stateId:string,planInput:unkn
     return {row,path:rowPath(row,node)};};
    const effects=action.effects.flatMap(effect=>effectTargets(effect).map(found=>{const spot=rowSpot(effect,found.node);return spot?{...found,locator:locateNode(spot.row).locator,path:spot.path}:{...found,path:undefined};}).map(found=>({action:effect.action,target:found.locator,...(found.path?{path:found.path}:{}),...(effect.value!=null?{value:effect.value}:{}),...(effect.group?{group:effect.group}:{}),...(effect.action==='toast'?{...(effect.seconds?{seconds:effect.seconds}:{}),...(look?{look}:{})}:{})})));
    if(action.effects.some(effect=>!ownTarget(effect)&&!effect.targets.length))throw new Error('Say which elements the behavior changes.');
+   for(const effect of action.effects)if(effect.action==='edit'){
+    if(effect.value!=null&&effect.value.trim()&&!/^[A-Za-z_][\w.-]{0,79}$/.test(effect.value.trim()))throw new Error('An edit effect stores the text under a plain value name, such as clipSummary.');
+    for(const ref of effect.targets){const node=locate(ref).node;if(node instanceof HTMLElement&&node.matches('input,textarea,select,button,a,img'))throw new Error('Edit in place works on text, such as a paragraph or a summary; fields are editable already.');}}
    if(action.effects.some(effect=>effect.action==='set'&&!/^[A-Za-z_][\w.]*\s*=/.test(effect.value||'')))throw new Error('A set effect needs a value like mode=correcting.');
    if(action.effects.some(effect=>effect.action==='select'&&(!effect.group||!['all','none','toggle'].includes(effect.value||''))))throw new Error('A select effect needs the checkbox group and all, none or toggle.');
    if(effects.length>MAX_BEHAVIOR_EFFECTS)throw new Error(`One click would have to change ${effects.length} separate elements, more than the ${MAX_BEHAVIOR_EFFECTS} I can handle. Point it at the section that holds them instead.`);
    if(action.effects.some(effect=>effect.action==='toast'&&!effect.value?.trim()))throw new Error('Say what the toast should say.');
    const condition=action.condition,when=condition&&(condition.key?.trim()||condition.ref||condition.text?.trim())?{...(condition.key?.trim()?{key:condition.key.trim(),...(condition.is!=null?{is:condition.is}:{})}:condition.ref?{target:locate(condition.ref).locator}:{text:condition.text!.trim()}),present:condition.present}:undefined;
    const byValue=!!condition?.key?.trim();
-   if(when&&!byValue&&(action.event||'click')!=='click')throw new Error('Only a click can depend on a condition.');
+   if(when&&!byValue&&(action.event||'click')==='hover')throw new Error('A hover cannot depend on a condition; use a click or the load event.');
    if(byValue&&action.event!=='load')throw new Error('A value condition needs the load event.');
    for(const target of targets)add({id:uid(),kind:'behavior',target:target.locator,...mark,event:action.event||'click',...(when?{when}:{}),effects});
   }else if(action.kind==='select'){
