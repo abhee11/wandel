@@ -195,7 +195,9 @@ export function compileAssistant(workflow:Workflow,stateId:string,planInput:unkn
    // Every copied option joins its pick-one group, including copies of unselected options:
    // clicking any option moves the selection to it, renames the menu's title and closes the menu.
    const pickOne='[role=option],[role=menuitemradio],[role=tab],[role=radio],input[type=radio]',groups='[role=listbox],[role=menu],[role=tablist],[role=radiogroup]';
-   if(action.text?.trim()&&(source.matches(pickOne)||!!source.querySelector(pickOne)||!!source.closest(groups))){
+   // An action menu (Download, Rename, Delete) is not a choice: a menu counts only when it holds pick-one items or marks one as chosen.
+   const group=source.closest<HTMLElement>(groups),choiceGroup=!!group&&(group.getAttribute('role')!=='menu'||!!group.querySelector(pickOne+',[aria-checked=true],[aria-selected=true],[aria-current]'));
+   if(action.text?.trim()&&(source.matches(pickOne)||!!source.querySelector(pickOne)||choiceGroup)){
     const inside=source.closest<HTMLElement>(groups)||source.parentElement||source;
     const options=[...inside.querySelectorAll<HTMLElement>(pickOne)].filter(el=>!el.closest('[data-dx-owned]'));
     const selected=options.find(el=>el.matches(selectedMark)||/\bselected\b/i.test(el.getAttribute('aria-label')||''))||options[0]||source;
@@ -338,12 +340,22 @@ export function compileAssistant(workflow:Workflow,stateId:string,planInput:unkn
    // An effect for ticked rows is saved as the example row plus the spot inside it: labels repeat across rows, so the spot itself may not be unique.
    const rowSpot=(effect:NonNullable<typeof action.effects>[number],node:Node)=>{
     if(!effect.group||ownTarget(effect)||!(node instanceof HTMLElement))return null;
-    const marked=node.closest<HTMLElement>('[data-dx-select-row]');if(marked?.dataset.dxSelectRow===effect.group)return {row:marked,path:rowPath(marked,node)};
+    const marked=node.closest<HTMLElement>('[data-dx-select-row]');
+    // A later step may name the checkbox group differently ("turns" for "speakerTurns"): the rows' own group is the one meant.
+    if(marked&&!plan.actions.some(other=>other.kind==='select'&&other.text?.trim()===effect.group))effect.group=marked.dataset.dxSelectRow!;
+    if(marked?.dataset.dxSelectRow===effect.group)return {row:marked,path:rowPath(marked,node)};
     const example=plan.actions.find(other=>other.kind==='select'&&other.text?.trim()===effect.group)?.targets[0];if(!example)throw new Error('Add checkboxes for the rows (kind select) before changing the ticked rows.');
     const exampleNode=locate(example).node;if(!(exampleNode instanceof HTMLElement))return null;
     const row=[exampleNode,...repeatPeers(exampleNode,collector.rootNode)].find(peer=>peer.contains(node));if(!row)throw new Error('Change something inside one of the rows that get checkboxes.');
     return {row,path:rowPath(row,node)};};
-   const effects=action.effects.flatMap(effect=>effectTargets(effect).map(found=>{const spot=rowSpot(effect,found.node);return spot?{...found,locator:locateNode(spot.row).locator,path:spot.path}:{...found,path:undefined};}).map(found=>({action:effect.action,target:found.locator,...(found.path?{path:found.path}:{}),...(effect.value!=null?{value:effect.value}:{}),...(effect.group?{group:effect.group}:{}),...(effect.action==='toast'?{...(effect.seconds?{seconds:effect.seconds}:{}),...(look?{look}:{})}:{})})));
+   // Select all naming a group no step created: the one group of rows on the page is meant.
+   const pageGroups=[...new Set([...collector.rootNode.querySelectorAll<HTMLElement>('[data-dx-select-row]')].map(row=>row.dataset.dxSelectRow!))];
+   for(const effect of action.effects)if(effect.action==='select'&&effect.group&&!plan.actions.some(other=>other.kind==='select'&&other.text?.trim()===effect.group)&&!pageGroups.includes(effect.group)&&pageGroups.length===1)effect.group=pageGroups[0];
+   const effects=action.effects.flatMap(effect=>effectTargets(effect).map(found=>{const spot=rowSpot(effect,found.node);if(spot)return {...found,locator:locateNode(spot.row).locator,path:spot.path};
+    // An element that looks exactly like others (one of several identical "Select section" boxes) is saved as the nearest ancestor that can be found again, plus where it sits inside.
+    const node=found.node;if(node instanceof HTMLElement&&!found.locator.owned&&resolve(found.locator,collector.rootNode,new Map())!==node){
+     for(let up=node.parentElement;up&&up!==collector.rootNode;up=up.parentElement){const anchor=locateNode(up);if(anchor.locator.owned||resolve(anchor.locator,collector.rootNode,new Map())===up)return {...found,locator:anchor.locator,path:rowPath(up,node)};}}
+    return {...found,path:undefined};}).map(found=>({action:effect.action,target:found.locator,...(found.path?{path:found.path}:{}),...(effect.value!=null?{value:effect.value}:{}),...(effect.group?{group:effect.group}:{}),...(effect.action==='toast'?{...(effect.seconds?{seconds:effect.seconds}:{}),...(look?{look}:{})}:{})})));
    if(action.effects.some(effect=>!ownTarget(effect)&&!effect.targets.length))throw new Error('Say which elements the behavior changes.');
    for(const effect of action.effects)if(effect.action==='edit'){
     if(effect.value!=null&&effect.value.trim()&&!/^[A-Za-z_][\w.-]{0,79}$/.test(effect.value.trim()))throw new Error('An edit effect stores the text under a plain value name, such as clipSummary.');
@@ -355,8 +367,11 @@ export function compileAssistant(workflow:Workflow,stateId:string,planInput:unkn
    const condition=action.condition,when=condition&&(condition.key?.trim()||condition.ref||condition.text?.trim())?{...(condition.key?.trim()?{key:condition.key.trim(),...(condition.is!=null?{is:condition.is}:{})}:condition.ref?{target:locate(condition.ref).locator}:{text:condition.text!.trim()}),present:condition.present}:undefined;
    const byValue=!!condition?.key?.trim();
    if(when&&!byValue&&(action.event||'click')==='hover')throw new Error('A hover cannot depend on a condition; use a click or the load event.');
-   if(byValue&&action.event!=='load')throw new Error('A value condition needs the load event.');
-   for(const target of targets)add({id:uid(),kind:'behavior',target:target.locator,...mark,event:action.event||'click',...(when?{when}:{}),effects});
+   if(byValue&&action.event==='hover')throw new Error('A hover cannot depend on a value; use a click or the load event.');
+   // An element that looks exactly like others (one of several identical Edit buttons) is saved as the nearest ancestor that can be found again, plus where it sits inside.
+   const carrier=(target:typeof targets[number]):{target:Locator;targetPath?:number[]}=>{const node=target.node;if(!(node instanceof HTMLElement)||target.locator.owned||resolve(target.locator,collector.rootNode,new Map())===node)return {target:target.locator};
+    for(let up=node.parentElement;up&&up!==collector.rootNode;up=up.parentElement){const anchor=locateNode(up);if(anchor.locator.owned||resolve(anchor.locator,collector.rootNode,new Map())===up)return {target:anchor.locator,targetPath:rowPath(up,node)};}return {target:target.locator};};
+   for(const target of targets)add({id:uid(),kind:'behavior',...carrier(target),...mark,event:action.event||'click',...(when?{when}:{}),effects});
   }else if(action.kind==='select'){
    // A checkbox on every row like the target; behaviors then act on the ticked rows through the same group.
    const group=(action.text||'').trim();if(!/^[\w-]{1,60}$/.test(group))throw new Error('Name the checkbox group in text, such as turns.');

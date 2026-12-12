@@ -2,8 +2,9 @@ import {mountPrototypePage,mountChartSection} from './prototypePage';
 import {repeatPeers} from './repeats';
 import {mountBlock,blockInteract} from './block';
 import {fill,fieldOf,dataClick,syncBlocks,passes} from './blockData';
-import {Behaviors,safeDeclarations,choiceLabels,rowPath,atRowPath,selectRows} from './behavior';
+import {Behaviors,safeDeclarations,choiceLabels,rowPath,atRowPath,selectRows,tickedValue} from './behavior';
 import {applyArrangement} from './arrangement';
+import {rehearse} from './rehearse';
 import {placeBelow,restoreInsertionStyles,type InsertionStyle} from './insertionPlacement';
 import {applyTheme,restoreTheme,type ThemeStyle} from './theme';
 import {configureField} from './fields';
@@ -109,6 +110,10 @@ export class Renderer {
     const input=target.querySelector<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('input,textarea,select');if(input){if(!(input instanceof HTMLSelectElement))input.placeholder=text;input.setAttribute('aria-label',text);}
   }
   readonly behaviors=new Behaviors();
+  /** Tries the behaviors among these operations on the live page and reports problems in plain words; the caller re-renders afterwards. */
+  rehearse(ops:Operation[]){const saved={...this.data};const share=this.onDataSet;this.onDataSet=undefined;
+    try{return rehearse(ops,this.behaviors,this.data,data=>this.updateData(data),this.root);}
+    finally{this.behaviors.endAllEdits();for(const key of Object.keys(this.data))if(!Object.hasOwn(saved,key))delete this.data[key];Object.assign(this.data,saved);this.onDataSet=share;}}
   /** Called after a behavior stores a prototype value, so the session can share it. */
   onDataSet?:()=>void;
   private wireValues(){this.behaviors.data=()=>this.data;this.behaviors.onSet=(key,value)=>{this.data[key]=value;this.updateData(this.data);this.onDataSet?.();};}
@@ -219,7 +224,7 @@ export class Renderer {
         if(existing?.node) { existing.node.remove(); if(op.kind==='insert'){this.owned.delete(op.node.id);this.owned.delete('wrap:'+op.id);} }
         this.applied.delete(op.id);
         if(op.kind==='choice')this.behaviors.choiceTitle(op.group,op.labels.map(label=>resolve(label,this.root,this.owned)||atStructure(label,this.root)).filter((el):el is HTMLElement=>!!el&&!el.closest('[role=listbox],[role=menu],[role=option],[role=menuitemradio]')&&[op.originalText,op.text].some(text=>(el.textContent||'').includes(text))));
-        const bound=nativeTargets.get(op.target),target=bound?.isConnected?bound:resolve(op.target,this.root,this.owned);
+        const bound=nativeTargets.get(op.target),base=bound?.isConnected?bound:resolve(op.target,this.root,this.owned),target=base&&op.kind==='behavior'&&op.targetPath?atRowPath(base,op.targetPath)||null:base;
         if(!target&&(popupClosed(op.target)||!!op.target.owned&&deferred.has(op.target.owned))){if(op.kind==='insert'){deferred.add(op.node.id);deferOwned(op.node.id);for(const part of op.node.copy||[]){deferred.add(part.id);deferOwned(part.id);}}continue;}
         // A behavior that shows or hides content in a closed menu or unopened screen waits with that content; it is not missing.
         if(op.kind==='behavior'&&op.effects.some(effect=>!resolve(effect.target,this.root,this.owned)&&(popupClosed(effect.target)||!!effect.target.owned&&deferred.has(effect.target.owned))))continue;
@@ -270,14 +275,20 @@ export class Renderer {
   private itemOf(el:HTMLElement):HTMLElement{
     const peers=repeatPeers(el,this.root,200,2).filter(peer=>peer!==el);let node=el;
     if(peers.length){while(node.parentElement&&node.parentElement!==this.root&&!peers.some(peer=>node.parentElement!.contains(peer)))node=node.parentElement;return node;}
+    // An element Wandel added has no peers of its own: its item is the nearest ancestor that repeats beside others like it (one clip of several).
+    for(let up=el.parentElement;up&&up!==this.root;up=up.parentElement){const parent=up.parentElement;if(parent&&[...parent.children].filter(child=>child!==up&&child.tagName===up.tagName&&child.className===up.className&&!child.hasAttribute('data-dx-owned')).length)return up;}
     for(let up=el.parentElement;up&&up!==this.root;up=up.parentElement)if(up.querySelector('h1,h2,h3,h4,h5,h6,[role=heading]'))return up;
     return this.root;
   }
   /** While an "every item" change is copied to one item, effects on the example item (or inside it) land on that item instead. */
   private peerOf:{from:HTMLElement;to:HTMLElement}|null=null;
-  private onPeer(el:HTMLElement|null){const swap=this.peerOf;if(!el||!swap||!swap.from.contains(el))return el;
-    const path:number[]=[];for(let node:HTMLElement=el;node!==swap.from;node=node.parentElement!)path.unshift([...node.parentElement!.children].indexOf(node));
-    let node:Element|undefined=swap.to;for(const index of path)node=node?.children[index];return node instanceof HTMLElement&&node.tagName===el.tagName?node:el;}
+  private onPeer(el:HTMLElement|null){const swap=this.peerOf;if(!el||!swap)return el;
+    // Inside the example, or beside it in the same item (the summary next to a clip's Edit): the same spot in this item.
+    let from=swap.from,to:HTMLElement|null=swap.to;
+    while(from&&!from.contains(el)&&from.parentElement&&to?.parentElement&&from.parentElement!==to.parentElement&&from.parentElement!==this.root){from=from.parentElement;to=to.parentElement;}
+    if(!from.contains(el)||!to||to.contains(from)||from.contains(to))return el;
+    const path:number[]=[];for(let node:HTMLElement=el;node!==from;node=node.parentElement!)path.unshift([...node.parentElement!.children].indexOf(node));
+    let node:Element|undefined=to;for(const index of path)node=node?.children[index];return node instanceof HTMLElement&&node.tagName===el.tagName?node:el;}
   private apply(op:Operation,target:HTMLElement,boundAnchor?:HTMLElement,bindings=new Map<Locator,HTMLElement>()) {
     // "Every item": the same change on each repeated item like the target, found now, so items the context never listed are included.
     if((op.kind==='style'||op.kind==='css'||op.kind==='behavior')&&op.every){
@@ -336,12 +347,18 @@ export class Renderer {
     }
     if(op.kind==='select'){
       // A checkbox at the start of every row like the target. Effects aimed inside one row with this group land on every ticked row.
-      const rows=repeatPeers(target,this.root);if(!rows.includes(target))rows.unshift(target);
+      // Rows grouped in repeated sections (transcript turns inside timestamped sections): the same kind of row in every section.
+      const rows=repeatPeers(target,this.root,200,2);if(!rows.includes(target))rows.unshift(target);
+      for(let level=target.parentElement,depth=0;level&&level!==this.root&&depth<4;level=level.parentElement,depth++){
+        const groups=repeatPeers(level,this.root,200,2);if(groups.length<2)continue;
+        const like=(node:Element)=>node!==target&&node.tagName===target.tagName&&node.className===target.className&&!node.closest('[data-dx-owned]');
+        for(const group of groups)for(const node of group.querySelectorAll<HTMLElement>(target.tagName))if(like(node)&&!rows.includes(node))rows.push(node);
+        rows.sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);break;}
       const boxes:HTMLElement[]=[];
       rows.forEach((row,index)=>{if(selectRows(row,op.group).length||row.closest('[data-dx-select-row]'))return;
         const box=document.createElement('input');box.type='checkbox';box.dataset.dxSelect=op.group;box.dataset.dxOwned='select:'+op.id+':'+index;box.setAttribute('aria-label','Select');
         box.style.cssText='margin:0 8px 0 0;vertical-align:middle;width:16px;height:16px;cursor:pointer;flex:none;';
-        box.addEventListener('click',event=>event.stopPropagation());
+        box.addEventListener('click',event=>event.stopPropagation());box.addEventListener('change',()=>{this.data[op.group]=tickedValue(this.root,op.group);this.updateData(this.data);this.onDataSet?.();});
         const before=row.getAttribute('data-dx-select-row');row.prepend(box);row.dataset.dxSelectRow=op.group;boxes.push(box);
         this.applied.set(index?op.id+'#'+index:op.id,{target:row,node:box,attributes:[{key:'data-dx-select-row',before,after:op.group}]});});
       if(op.when){const {key,is,present}=op.when;for(const box of boxes)box.style.setProperty('display','none');
@@ -349,17 +366,18 @@ export class Renderer {
       return;
     }
     if(op.kind==='behavior'){
-      const effects=op.effects.map(effect=>{const found=this.onPeer(resolve(effect.target,this.root,this.owned)),el=found&&effect.path?atRowPath(found,effect.path):found;if(!el)throw new Error('An element this behavior changes is missing.');
+      const effects=op.effects.map(effect=>{const found=this.onPeer(resolve(effect.target,this.root,this.owned)),el=found&&effect.path?atRowPath(found,effect.path):found;if(!el)throw new Error(`An element this behavior changes is missing: “${(effect.target.name||effect.target.text||effect.target.tag).slice(0,60)}”.`);
         // Aimed inside a row with checkboxes: remember where in the row, so it lands on each ticked row.
         // (A later change may add the checkboxes; then the spot is found on the first click.)
         let path:number[]|undefined;if(effect.group&&effect.action!=='select'){const row=el.closest<HTMLElement>('[data-dx-select-row]');if(row?.dataset.dxSelectRow===effect.group)path=rowPath(row,el);}
         return {action:effect.action,el,...(effect.value!==undefined?{value:effect.value}:{}),...(effect.seconds?{seconds:effect.seconds}:{}),...(effect.look?{look:effect.look}:{}),...(effect.group?{group:effect.group}:{}),...(path?{path}:{})};});
       // A conditional click is taken over only when its condition holds; otherwise the page's own click runs untouched.
-      if(op.when?.key){const {key,is,present}=op.when;this.behaviors.follow(effects,op.id,data=>passes({key,is:is??null},data)===present);this.applied.set(op.id,{target});return;}
+      if(op.when?.key&&op.event==='load'){const {key,is,present}=op.when;this.behaviors.follow(effects,op.id,data=>passes({key,is:is??null},data)===present);this.applied.set(op.id,{target});return;}
       // A load behavior with an element or words to look for follows the page: it applies while they are on screen, checked again whenever the page changes.
       // Words are looked for inside the same item (one clip, one card), so each item follows its own state, such as its own Edit mode.
       const when=op.when,scope=op.event==='load'&&when?.text?this.itemOf(target):this.root;
-      const holds=when?()=>{const on=when.target?!!resolve(when.target,this.root,this.owned)?.getClientRects().length:(scope.isConnected?scope:this.root).textContent!.toLowerCase().includes(when.text!.toLowerCase());return on===when.present;}:undefined;
+      // A click that depends on a value (Select all only while a mode is on) takes over only while the value holds; otherwise the page's own click runs.
+      const holds=when?.key?()=>passes({key:when.key!,is:when.is??null},this.data)===when.present:when?()=>{const on=when.target?!!resolve(when.target,this.root,this.owned)?.getClientRects().length:(scope.isConnected?scope:this.root).textContent!.toLowerCase().includes(when.text!.toLowerCase());return on===when.present;}:undefined;
       // Each item keeps its own edited text.
       const suffix=op.id.includes('~')?op.id.slice(op.id.indexOf('~')):'';if(suffix)for(const effect of effects)if(effect.action==='edit'&&effect.value)effect.value+=suffix;
       if(op.event==='load'&&holds){this.behaviors.follow(effects,op.id,()=>holds());this.applied.set(op.id,{target});return;}
@@ -429,7 +447,7 @@ export class Renderer {
   }
   captureClick=(event:MouseEvent)=>{
     // Tiles, choices and disclosures inside composed blocks keep local prototype state.
-    const origin=event.composedPath()[0] instanceof Element?event.composedPath()[0] as Element:event.target as Element,behaviors=this.behaviors.forClick(origin);if(behaviors){if(!Behaviors.keepsDefault(origin))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.behaviors.run(b.effects,b.key);return;}
+    const origin=event.composedPath()[0] instanceof Element?event.composedPath()[0] as Element:event.target as Element,behaviors=this.behaviors.forClick(origin);if(behaviors){if(Behaviors.additive(behaviors)){for(const b of behaviors)this.behaviors.run(b.effects,b.key);return;}if(!Behaviors.keepsDefault(origin))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.behaviors.run(b.effects,b.key);return;}
     // A tab or menu item also follows its connection, if it has one, after showing its new state.
     if(blockInteract(event.target)&&!(event.target instanceof Element&&event.target.closest('[data-dx-tab],[data-dx-menu-item]'))){event.preventDefault();event.stopImmediatePropagation();return;}
     // One tab or menu item of a composed part is its own source; the session falls back to the whole part.

@@ -4,8 +4,19 @@ import {fill} from './blockData';
 /** General prototype behavior: when something happens on one element, show, hide, toggle, relabel or restyle others. Every change is reversible from a snapshot. */
 export type Effect={action:'show'|'hide'|'toggle'|'text'|'style'|'choose'|'toast'|'flip'|'set'|'select'|'edit';el:HTMLElement;value?:string;seconds?:number;look?:Record<string,string>;of?:HTMLElement[];
  /** With `path`: the effect lands on the same spot in every row of this group whose checkbox is ticked. With select: the group to tick. */
- group?:string;path?:number[]};
+ group?:string;path?:number[];
+ /** For edit: 'blur' ends editing when focus leaves (click the text to edit it); 'toggle' ends it on the next click of the trigger or Escape. */
+ until?:'blur'|'toggle'};
 /** The rows Wandel put a checkbox on, and each row's checkbox. Wandel's checkbox is left out when counting a row's children, so a spot inside a row is the same in every row. */
+/** An element, or when Wandel's own controls sit inside it, its page parts around them. */
+export function pagePartsOf(el:HTMLElement):HTMLElement[]{
+ if(!el.querySelector('[data-dx-owned]:not([data-dx-select])'))return [el];
+ return [...el.children].flatMap(child=>!(child instanceof HTMLElement)||child.matches('[data-dx-owned]')?[]:pagePartsOf(child));
+}
+/** The ticked rows of a group as a stored list, so {{group.count}} shows how many are ticked. */
+export const tickedValue=(root:ParentNode,group:string)=>JSON.stringify(selectRows(root,group).flatMap((row,index)=>selectBox(row,group)?.checked?[String(index)]:[]));
+/** Whether an element can be typed in now (the attribute, since not every engine reports isContentEditable). */
+export const editableNow=(el:HTMLElement)=>el.isContentEditable||['true','plaintext-only'].includes(el.getAttribute('contenteditable')||'');
 export const selectRows=(root:ParentNode,group:string)=>[...root.querySelectorAll<HTMLElement>('[data-dx-select-row]')].filter(row=>row.dataset.dxSelectRow===group);
 export const selectBox=(row:HTMLElement,group:string)=>[...row.children].find((node):node is HTMLInputElement=>node instanceof HTMLInputElement&&node.dataset.dxSelect===group);
 const rowChildren=(node:Element)=>[...node.children].filter(child=>!(child instanceof HTMLElement&&child.dataset.dxSelect));
@@ -89,14 +100,15 @@ export class Behaviors{
   });
   effects.forEach((effect,index)=>{const el=effect.el;if(!el.isConnected)return;this.remember(el);const wasHidden=(effect.action==='show'||effect.action==='toggle')&&this.hidden(el);
    if(effect.action==='toast'){this.toast(this.filled(effect.value)||'',effect.seconds,effect.look);return;}
-   if(effect.action==='edit'){this.makeEditable(el,effect.value||key);return;}
+   if(effect.action==='edit'){if(effect.until==='toggle'&&this.editing.has(el)){this.endEdit(el);return;}this.makeEditable(el,effect.value||key,effect.until);return;}
    if(effect.action==='set'){const at=(effect.value||'').indexOf('=');if(at>0)this.onSet?.(effect.value!.slice(0,at).trim(),this.filled(effect.value!.slice(at+1).trim())||'');return;}
    if(effect.action==='select'){
     // all, none or toggle: toggle ticks every row unless all are ticked already.
     const boxes=selectRows(el.ownerDocument,effect.group||'').map(row=>selectBox(row,effect.group!)).filter((box):box is HTMLInputElement=>!!box);
-    const on=effect.value==='all'?true:effect.value==='none'?false:!boxes.every(box=>box.checked);for(const box of boxes)box.checked=on;return;
+    const on=effect.value==='all'?true:effect.value==='none'?false:!boxes.every(box=>box.checked);for(const box of boxes)box.checked=on;this.onSet?.(effect.group||'',tickedValue(el.ownerDocument,effect.group||''));return;
    }
-   if(effect.action==='hide')el.style.setProperty('display','none','important');
+   // Hiding a part of the page that now holds controls Wandel added (a bar whose own buttons a mode replaces) hides only the page's own parts of it.
+   if(effect.action==='hide'){const parts=pagePartsOf(el);if(parts.length!==1||parts[0]!==el)this.hiddenParts.set(el,parts);for(const part of parts){this.remember(part);part.style.setProperty('display','none','important');}}
    else if(effect.action==='show')this.show(el);
    else if(effect.action==='toggle'){if(this.hidden(el))this.show(el);else el.style.setProperty('display','none','important');}
    else if(effect.action==='text'){
@@ -119,21 +131,42 @@ export class Behaviors{
  }
  /** Effects that follow a prototype value: they apply while it matches and undo when it stops. */
  private following:{effects:Effect[];key:string;test:(data:Record<string,string>)=>boolean;on:boolean}[]=[];
+ /** A registered behavior by its key, for trying it out: a click's source and effects, or a followed behavior's effects and test. */
+ entry(key:string){for(const [source,list] of this.click){const found=list.find(item=>item.key===key);if(found)return {kind:'click' as const,source,effects:found.effects};}
+  const follow=this.following.find(item=>item.key===key);return follow?{kind:'follow' as const,effects:follow.effects,test:follow.test}:null;}
+ /** Ends any click-started editing, as clicking away would. */
+ endAllEdits(){for(const el of [...this.editing.keys()])this.endEdit(el);}
  follow(effects:Effect[],key:string,test:(data:Record<string,string>)=>boolean){if(this.keys.has(key))return;this.keys.add(key);for(const effect of effects)if(effect.action==='edit')this.edits.set(effect.el,effect.value||key);this.following.push({effects,key,test,on:false});}
  syncFollowing(data:Record<string,string>){for(const entry of this.following){const on=entry.test(data);if(on===entry.on)continue;entry.on=on;if(on)this.run(entry.effects,entry.key);else{for(const effect of entry.effects)this.restore(effect.el);entry.effects.forEach((_,index)=>this.styled.delete(entry.key+':'+index));}}
   this.showEdits(data);}
  /** Text made editable in place: what was typed is kept as a prototype value and shown again after editing ends or the page redraws. */
  private edits=new Map<HTMLElement,string>();
- private makeEditable(el:HTMLElement,key:string){
-  this.edits.set(el,key);el.setAttribute('contenteditable','plaintext-only');if(el.contentEditable!=='plaintext-only')el.setAttribute('contenteditable','true');el.setAttribute('spellcheck','true');
+ /** Elements being edited by a click, with the look they had before. */
+ private editing=new Map<HTMLElement,{style:string|null;until?:'blur'|'toggle'}>();
+ private makeEditable(el:HTMLElement,key:string,until?:'blur'|'toggle'){
+  this.edits.set(el,key);if(until&&!this.editing.has(el))this.editing.set(el,{style:el.getAttribute('style'),until});
+  el.setAttribute('contenteditable','plaintext-only');if(el.contentEditable!=='plaintext-only')el.setAttribute('contenteditable','true');el.setAttribute('spellcheck','true');
   // The same look, with a quiet outline so it reads as editable.
   el.style.setProperty('outline','1px dashed color-mix(in srgb, currentColor 35%, transparent)');el.style.setProperty('outline-offset','4px');el.style.setProperty('cursor','text');
+  // Started by a click: the cursor goes into the text, at its end.
+  if(until){try{el.focus({preventScroll:true});const range=el.ownerDocument.createRange();range.selectNodeContents(el);range.collapse(false);const selection=el.ownerDocument.getSelection();selection?.removeAllRanges();selection?.addRange(range);}catch{/* focus is a convenience */}}
   if(el.dataset.dxEditKey)return;el.dataset.dxEditKey=key;
-  const save=()=>{if(el.isContentEditable)this.onSet?.(el.dataset.dxEditKey!,(el.innerText??el.textContent??'').replace(/\n{3,}/g,'\n\n').trim().slice(0,5000));};
-  const stop=(event:Event)=>{if(el.isContentEditable)event.stopPropagation();};
+  const save=()=>{if(editableNow(el))this.onSet?.(el.dataset.dxEditKey!,(el.innerText??el.textContent??'').replace(/\n{3,}/g,'\n\n').trim().slice(0,5000));};
+  const leave=()=>{if(this.editing.get(el)?.until==='blur')queueMicrotask(()=>{if(el.ownerDocument.activeElement!==el)this.endEdit(el);});};
+  const key2=(event:KeyboardEvent)=>{if(event.key==='Escape'&&this.editing.has(el)){this.endEdit(el);el.blur();}};
+  el.addEventListener('blur',leave);el.addEventListener('keydown',key2);this.cleanups.push(()=>{el.removeEventListener('blur',leave);el.removeEventListener('keydown',key2);});
+  const stop=(event:Event)=>{if(editableNow(el))event.stopPropagation();};
   el.addEventListener('input',save);el.addEventListener('blur',save);for(const type of ['click','keydown','keyup','pointerdown'])el.addEventListener(type,stop);
   this.cleanups.push(()=>{el.removeEventListener('input',save);el.removeEventListener('blur',save);for(const type of ['click','keydown','keyup','pointerdown'])el.removeEventListener(type,stop);delete el.dataset.dxEditKey;this.edits.delete(el);});
  }
+ /** Ends a click-started edit: what was typed is kept, the element looks as before and is no longer editable. */
+ private endEdit(el:HTMLElement){const was=this.editing.get(el);if(!was)return;
+  const key=el.dataset.dxEditKey;if(key&&editableNow(el))this.onSet?.(key,(el.innerText??el.textContent??'').replace(/\n{3,}/g,'\n\n').trim().slice(0,5000));
+  this.editing.delete(el);el.removeAttribute('contenteditable');el.removeAttribute('spellcheck');if(was.style===null)el.removeAttribute('style');else el.setAttribute('style',was.style);}
+ /** Whether an element is being edited, so clicks inside it place the cursor instead of running behaviors. */
+ isEditing(target:Element|null){const el=target?.closest<HTMLElement>('[contenteditable]');return !!el&&editableNow(el)&&this.edits.has(el);}
+ /** Behaviors that only make text editable add to a page control's click: its own click (open a dialog, rename) still runs. */
+ static additive(entries:{effects:Effect[]}[]){return entries.every(entry=>entry.effects.every(effect=>effect.action==='edit'||effect.action==='flip'));}
  private showEdits(data:Record<string,string>){for(const [el,key] of this.edits){if(!el.isConnected||el.ownerDocument.activeElement===el||!Object.hasOwn(data,key))continue;if((el.textContent||'')!==data[key])el.textContent=data[key];}}
  /** Registers a behavior; load effects run at once, hover effects undo themselves when the pointer leaves. */
  add(source:HTMLElement,event:'click'|'hover'|'load',effects:Effect[],key:string,when?:()=>boolean){
@@ -146,7 +179,9 @@ export class Behaviors{
    // A trigger that opens and closes something shows which: its arrow or sign follows, unless the plan already changes the trigger itself.
    const shown=effects.filter(e=>['toggle','show','hide'].includes(e.action)).map(e=>e.el);
    if(shown.length&&!effects.some(e=>(e.action==='text'||e.action==='style')&&(e.el===source||source.contains(e.el))))effects=[...effects,{action:'flip',el:source,of:shown}];
-   const list=this.click.get(source)||[];list.push({effects,key,...(when?{when}:{})});this.click.set(source,list);this.remember(source);source.style.setProperty('cursor','pointer');return;}
+   // Editing started by a click: clicking the text itself ends when focus leaves; another control toggles it.
+   effects=effects.map(e=>e.action==='edit'?{...e,until:e.el===source||e.el.contains(source)||source.contains(e.el)?'blur' as const:'toggle' as const}:e);
+   const list=this.click.get(source)||[];list.push({effects,key,...(when?{when}:{})});this.click.set(source,list);this.remember(source);source.style.setProperty('cursor',effects.every(e=>e.action==='edit'&&e.until==='blur')?'text':'pointer');return;}
   const enter=()=>this.run(effects.map(e=>e.action==='toggle'?{...e,action:'show' as const}:e),key),leave=()=>{for(const e of effects)this.restore(e.el);this.styled.delete(key+':0');};
   source.addEventListener('pointerenter',enter);source.addEventListener('pointerleave',leave);this.cleanups.push(()=>{source.removeEventListener('pointerenter',enter);source.removeEventListener('pointerleave',leave);});
  }
@@ -222,10 +257,11 @@ export class Behaviors{
   const svgs=[...root.querySelectorAll<SVGElement>('svg')].filter(svg=>{const box=svg.getBoundingClientRect();return box.width<=48&&box.height<=48&&!svg.closest('[hidden]');});
   return svgs[svgs.length-1]||null;
  }
- private restore(el:HTMLElement){const before=this.snapshots.get(el);if(!before)return;if(before.css)el.setAttribute('style',before.css);else el.removeAttribute('style');for(const [node,data] of before.texts)if(node.isConnected)node.data=data;for(const [key,value] of before.attrs){if(value===null)el.removeAttribute(key);else el.setAttribute(key,value);}this.snapshots.delete(el);}
+ private hiddenParts=new Map<HTMLElement,HTMLElement[]>();
+ private restore(el:HTMLElement){const parts=this.hiddenParts.get(el);if(parts){this.hiddenParts.delete(el);for(const part of parts)if(part!==el)this.restore(part);}const before=this.snapshots.get(el);if(!before)return;if(before.css)el.setAttribute('style',before.css);else el.removeAttribute('style');for(const [node,data] of before.texts)if(node.isConnected)node.data=data;for(const [key,value] of before.attrs){if(value===null)el.removeAttribute(key);else el.setAttribute(key,value);}this.snapshots.delete(el);}
  /** The click behaviors of the element a click landed in, nearest first. */
  /** A radio or checkbox keeps ticking itself when a behavior runs on its click. */
  static keepsDefault(target:Element|null){const boxes='input[type=radio],input[type=checkbox]';return !!target?.closest(boxes)||!!target?.closest('label')?.querySelector(boxes);}
- forClick(target:Element|null){for(let el=target;el;){const found=this.click.get(el as HTMLElement)?.filter(entry=>!entry.when||entry.when());if(found?.length)return found;const root=el.getRootNode();el=el.parentElement||(root instanceof ShadowRoot?root.host:null);}return null;}
- reset(){this.following=[];this.edits.clear();this.flipStart=new WeakMap();this.flipText=new WeakMap();this.clearToast();for(const timer of this.choiceTimers)clearTimeout(timer);this.choiceTimers.clear();for(const check of this.addedChecks.values())check.remove();this.addedChecks.clear();this.keys.clear();for(const cleanup of this.cleanups)cleanup();this.cleanups=[];for(const el of [...this.snapshots.keys()].reverse())this.restore(el);this.click.clear();this.styled.clear();this.choices.clear();}
+ forClick(target:Element|null){if(this.isEditing(target))return null;for(let el=target;el;){const found=this.click.get(el as HTMLElement)?.filter(entry=>!entry.when||entry.when());if(found?.length)return found;const root=el.getRootNode();el=el.parentElement||(root instanceof ShadowRoot?root.host:null);}return null;}
+ reset(){for(const el of [...this.editing.keys()])this.endEdit(el);this.hiddenParts.clear();this.following=[];this.edits.clear();this.flipStart=new WeakMap();this.flipText=new WeakMap();this.clearToast();for(const timer of this.choiceTimers)clearTimeout(timer);this.choiceTimers.clear();for(const check of this.addedChecks.values())check.remove();this.addedChecks.clear();this.keys.clear();for(const cleanup of this.cleanups)cleanup();this.cleanups=[];for(const el of [...this.snapshots.keys()].reverse())this.restore(el);this.click.clear();this.styled.clear();this.choices.clear();}
 }

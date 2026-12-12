@@ -32,12 +32,73 @@ const scratch=process.env.REPLAY_PAGES||'';
 type Step={user:string}|{switchTo:string};
 type Case={pages:Record<string,string>;start:string;
  /** Seeds the team's App knowledge first: a component taken from a page (blanked, as the panel would save it). */
- knowledge?:{fromPage:string;component:string;name:string};script:Step[];answer:(question:string)=>string;check:(page:{url:string;root:HTMLElement})=>void;
+ knowledge?:{fromPage:string;component:string;name:string};script:Step[];answer:(question:string)=>string;check:(page:{url:string;root:HTMLElement;session:Session})=>void|Promise<void>;
  /** Clicking an element whose text matches takes the app to that page, as the app's own switcher would. */
  links?:{text:RegExp;url:string}[]};
 /** Words the user must never see: fixed dead ends from before 0.4.8. */
 const deadEnds=[/Open it from Your flow/i,/Existing application/i,/Active tab changed/i,/couldn’t confirm you’re signed in/i,/Sign in first to continue/i,/pick one of them/i,/open that screen first/i];
+
+const report:string[]=[];
+const settle=()=>new Promise(resolve=>setTimeout(resolve,400));
+const shown=(el:Element|null|undefined)=>{for(let n=el as HTMLElement|null;n;n=n.parentElement)if(getComputedStyle(n).display==='none'||n.hidden)return false;return !!el;};
+const RUBRIC_REQUEST='Put a summary text above the rubric meters/bars that show a summary of all the rubrics. Put 3 sentences maximum. \nText should be in same format as text below the rubrics. No title.\nSummary should not change when i click on different rubrics. Clicking on edit should allow to edit that field as well.';
+function rubricCase(retry:boolean):Case{return {pages:{'https://replay.test/observations':'tests/fixtures/made-up-observation-clips.html'},start:'https://replay.test/observations',
+ script:[{user:RUBRIC_REQUEST},...(retry?[{user:'There shouldnt be a separate box for editing. It should allow editing within the same text field.'}]:[])],
+ answer:()=>'Yes, do it as I described',
+ check:async({root,session})=>{
+  const clips=[...root.querySelectorAll<HTMLElement>('.Clip-sc-61')];
+  // As M2 really behaves (Dec 12): the pencil is "Edit name" and opens a rename dialog over the page; nothing appears inside the clip.
+  let dialogs=0;
+  for(const clip of clips)clip.querySelector<HTMLElement>('button.edit')!.addEventListener('click',()=>{dialogs++;const dialog=document.createElement('div');dialog.setAttribute('role','dialog');dialog.className='RenameDialog';
+   dialog.innerHTML='<h2>Edit name</h2><input value="Clip name"><button class="close">Cancel</button><button class="close">Save</button>';dialog.querySelectorAll('.close').forEach(b=>b.addEventListener('click',()=>dialog.remove()));root.append(dialog);});
+  await session.dispatch({type:'interact'});await settle();
+  const summaryOf=(clip:HTMLElement)=>{const bars=clip.querySelector('.Rubrics-sc-70')!;return [...clip.querySelectorAll<HTMLElement>('[data-dx-owned]')].filter(n=>shown(n)&&(n.textContent||'').trim().length>40&&!!(n.compareDocumentPosition(bars)&Node.DOCUMENT_POSITION_FOLLOWING)).sort((a,b)=>a.querySelectorAll('*').length-b.querySelectorAll('*').length)[0];};
+  const summaries=clips.map(summaryOf);report.push('summaries: '+summaries.map(s=>JSON.stringify((s?.textContent||'').trim().slice(0,160))).join(' | '));
+  expect(summaries.every(Boolean),'a summary above the rubric bars in every clip').toBe(true);
+  for(const s of summaries)expect((s!.textContent||'').split(/[.!?](\s|$)/).filter(x=>x&&x.trim().length>2).length,'at most 3 sentences').toBeLessThanOrEqual(3);
+  const extra=[...root.querySelectorAll('[data-dx-owned] textarea,[data-dx-owned] input,textarea[data-dx-owned],input[data-dx-owned]')].filter(shown);report.push('separate edit boxes: '+extra.length);
+  expect(extra.length,'no separate editing box').toBe(0);
+  const editable=(n:HTMLElement)=>n.isContentEditable||['true','plaintext-only'].includes(n.getAttribute('contenteditable')||'')||!!n.querySelector('[contenteditable=true],[contenteditable=plaintext-only]');
+  // What a person does: click the clip's pencil, close its dialog, and try to type in the summary; if that isn't it, click the summary.
+  clips[0].querySelector<HTMLElement>('button.edit')!.click();await settle();
+  const opened=dialogs;root.querySelector<HTMLElement>('.RenameDialog .close')?.click();await settle();
+  let how='Edit name';if(!editable(summaries[0]!)){how='clicking the summary';summaries[0]!.click();await settle();}
+  report.push('rename dialog still opened: '+(opened===1)+'; summary editable via '+how+': '+editable(summaries[0]!)+', clip 2 editable '+editable(summaries[1]!));
+  expect(opened,'the app’s own Edit name still works').toBe(1);
+  expect(editable(summaries[0]!),'clip 1 summary editable in place').toBe(true);expect(editable(summaries[1]!),'clip 2 untouched').toBe(false);
+  const target=summaries[0]!.getAttribute('contenteditable')?summaries[0]!:summaries[0]!.querySelector<HTMLElement>('[contenteditable]')!;
+  target.textContent='Edited overview of all rubrics.';target.dispatchEvent(new Event('input'));
+  // Finish as a person would: the same trigger again, or click away.
+  if(how==='Edit name'){clips[0].querySelector<HTMLElement>('button.edit')!.click();await settle();root.querySelector<HTMLElement>('.RenameDialog .close')?.click();}else{target.blur();}
+  await settle();
+  report.push('after finishing: '+JSON.stringify(summaries[0]!.textContent)+', still editable '+editable(summaries[0]!));
+  expect(summaries[0]!.textContent).toContain('Edited overview of all rubrics.');expect(editable(summaries[0]!)).toBe(false);
+ }};}
 const cases:Record<string,()=>Case>={
+
+ // Beta report (2026-12-09), chat 1: correct speaker labels on the ticked transcript turns. Page made up from the report.
+ 'speaker-labels':()=>({pages:{'https://replay.test/groups/1/record':'tests/fixtures/made-up-my-record-transcript.html'},start:'https://replay.test/groups/1/record',
+  script:[{user:'Add an option in the 3 dots menu to "Correct speaker labels" in the my record card.\nClicking this should show checkboxes next to each transcript section (marked with Educator/Participant labels). The bottom floating bar should change to support radio buttons for "Change to Educator" and "Change to Participant" and a save button instead of Generate. Keep the select all checkbox function as is. I should be able to select items and choose to change to educator and participant and it should make the changes after clicking save.'}],
+  answer:()=>'Yes, build all of it as I described',
+  check:async({root,session})=>{
+   await session.dispatch({type:'interact'});await settle();
+   const byText=(text:RegExp)=>[...root.querySelectorAll<HTMLElement>('button,a,label,[role=menuitem],div,span,li')].filter(n=>text.test((n.textContent||'').trim())&&shown(n)).sort((a,b)=>a.querySelectorAll('*').length-b.querySelectorAll('*').length)[0];
+   const item=byText(/^Correct speaker labels\W{0,3}$/i);expect(item,'menu item').toBeTruthy();item!.click();await settle();
+   const turns=[...root.querySelectorAll<HTMLElement>('.Turn-sc-44')],box=(turn:HTMLElement)=>[...turn.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].find(shown);
+   report.push('turn checkboxes: '+turns.filter(turn=>box(turn)).length+'/'+turns.length);
+   expect(turns.every(turn=>box(turn)),'a checkbox beside every turn in the mode').toBe(true);
+   const save=byText(/^Save$/i),educator=[...root.querySelectorAll<HTMLElement>('[data-dx-owned] label,label[data-dx-owned]')].find(n=>/^(Change to )?Educator$/i.test((n.textContent||'').trim())&&shown(n))||byText(/Change to Educator/i),generate=[...root.querySelectorAll<HTMLElement>('button')].find(b=>b.textContent?.trim()==='Generate');
+   report.push('save shown: '+!!save+', educator choice: '+JSON.stringify(educator?.textContent?.trim()||null)+', generate hidden: '+!shown(generate!));
+   report.push('owned: '+[...root.querySelectorAll<HTMLElement>('[data-dx-owned]')].filter(n=>!n.dataset.dxSelect).map(n=>`${n.tagName}${shown(n)?'':'(hidden by '+(()=>{for(let u:HTMLElement|null=n;u;u=u.parentElement)if(getComputedStyle(u).display==='none')return u.tagName+'.'+String(u.className).slice(0,30)+(u.dataset.dxOwned?'[owned]':'');return '?';})()+')'} ${JSON.stringify((n.textContent||'').trim().slice(0,40))} style=${n.getAttribute('style')?.slice(0,60)}`).join(' | '));
+   expect(save&&educator,'Save and the Educator choice in the mode').toBeTruthy();
+   box(turns[1])!.click();box(turns[3])!.click();
+   const radio=educator!.querySelector<HTMLInputElement>('input[type=radio]')||educator!;radio.click();await settle();save!.click();await settle();
+   const speakers=turns.map(turn=>turn.querySelector('.Speaker-sc-45')!.textContent!.trim());report.push('speakers after save: '+speakers.join(','));
+   expect(speakers).toEqual(['Educator','Educator','Educator','Educator','Participant','Educator','Educator','Participant','Educator','Educator']);
+  }}),
+ // Beta report (2026-12-09), chat 2: a summary above each clip's rubric bars, editable in place with the app's own Edit. Page made up from the screenshot.
+ 'rubric-summary':()=>rubricCase(false),
+ 'rubric-summary-retry':()=>rubricCase(true),
  // Same path, different query, like M2's activities: copy something from the first page onto the second.
  'hn-pages':()=>({pages:{'https://replay.test/news?p=1':scratch+'/hn-p1.html','https://replay.test/news?p=2':scratch+'/hn-p2.html'},start:'https://replay.test/news?p=1',
   script:[{user:'Look at the first story row on this page. I will switch to page 2 next and want it copied there.'},{switchTo:'https://replay.test/news?p=2'},{user:'ok, now copy that first story row from page 1 to the top of this list'}],
@@ -100,7 +161,7 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
   if((s as any).resumeChoice&&(await peekCarry()||reopen.current)){await session.dispatch({type:'continueWorkflowHere'});}
   const next=scopeOf(session.snapshot());if(next===scope)return;scope=next;epoch.current++;
   const moved=reopen.current;reopen.current=null;if(moved){await dropCarry();queue.push(submit(moved.text,false,moved.id,moved.hops||1));}}
- const bridge={send:async(command:Command)=>{const at=generation;await moving;if(at!==generation)throw new Error('Active tab changed. Try again on the current page.');const result=await session.dispatch(command).catch((error:unknown)=>{log({command:command.type,error:error instanceof Error?error.message.slice(0,400):String(error)});throw error;});await moving;if(at!==generation)throw new Error('Active tab changed. Try again on the current page.');return result;}};
+ const bridge={send:async(command:Command)=>{const at=generation;await moving;if(at!==generation)throw new Error('Active tab changed. Try again on the current page.');const result=await session.dispatch(command).catch((error:unknown)=>{log({command:command.type,error:error instanceof Error?error.message.slice(0,400):String(error),...(error instanceof Error&&/reading|undefined|null/.test(error.message)?{stack:error.stack?.split('\n').slice(0,8).join(' | ')}:{})});throw error;});await moving;if(at!==generation)throw new Error('Active tab changed. Try again on the current page.');return result;}};
  async function submit(text:string,recordTurn=true,existingId?:string,hops=0):Promise<void>{
   const followUp=clarificationRequest.current;clarificationRequest.current=null;const value=text.trim(),request=++epoch.current,origin=scope,userId=existingId||crypto.randomUUID(),controller=new AbortController();
   if(recordTurn)turns.push({id:userId,role:'user',text:value,status:'sending'} as ChatTurn);log({user:value,hops});
@@ -108,7 +169,7 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
   // As the panel does before each request: the team App knowledge for this app and screen.
   setKnowledgeTarget(knowledgeTeam?{team:knowledgeTeam,origin:'https://replay.test',pattern:screenPattern(url)}:null);
   try{({waiting}=await runRequest({learn:page=>{void learnFrom(page,url,'https://replay.test');},bridge,context:async(inspect,instruction)=>(await bridge.send({type:'assistantContext',chat:true,...(inspect?{inspect}:{}),...(instruction?{instruction}:{})} as Command)).assistant!.context!,
-   capture:async()=>undefined,planConversation:(...args)=>planConversation(...args).then(plan=>{const page=args[1];log({plan:plan.status,views:page.views.map(v=>v.title.slice(0,30)+' '+(v.route||'')+(v.id===page.stateId?' (here)':'')),opens:plan.status==='open'?page.elements.find(e=>e.ref===plan.candidates[0])?.name?.slice(0,60):undefined,message:plan.message.slice(0,300),candidates:plan.candidates,actions:plan.actions.map(a=>a.kind+' '+a.targets.join(',')),next:plan.next});return plan;}),verifyConversation:(...args)=>verifyConversation(...args),
+   capture:async()=>undefined,planConversation:(...args)=>planConversation(...args).then(plan=>{const page=args[1];log({plan:plan.status,views:page.views.map(v=>v.title.slice(0,30)+' '+(v.route||'')+(v.id===page.stateId?' (here)':'')),opens:plan.status==='open'?page.elements.find(e=>e.ref===plan.candidates[0])?.name?.slice(0,60):undefined,message:plan.message.slice(0,300),candidates:plan.candidates,actions:plan.actions.map(a=>a.kind+' '+a.targets.join(',')+(a.text?' “'+a.text+'”':'')+(a.resultRef?' → '+a.resultRef:'')),next:plan.next});return plan;}),verifyConversation:(...args)=>verifyConversation(...args),
    talkContext:page=>page,workflow:()=>session.snapshot().workflow,setProgress:t=>log({progress:t}),setMessage:t=>{replies.push(t);log({message:t});},
    answer:t=>{replies.push(t);turns.push({role:'assistant',text:t,status:'sent'} as ChatTurn);log({reply:t});},remember:async(plan:AssistantPlan)=>{if(plan.memory)await bridge.send({type:'assistantRemember',memory:plan.memory} as Command).catch(()=>{});},
    setClarification:()=>{},applying:()=>{},onSave:()=>{},stillHere:()=>request===epoch.current&&!controller.signal.aborted&&origin===scope,
@@ -142,6 +203,6 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
   }
   log({replies,url,owned:[...document.querySelectorAll('[data-dx-owned]')].map(n=>(n.textContent||'').slice(0,80)).slice(0,6)});
   for(const reply of replies)for(const bad of deadEnds)expect(reply,'dead end shown to the user').not.toMatch(bad);
-  spec.check({url,root:document.querySelector<HTMLElement>('[data-site-root]')!});
+  try{await spec.check({url,root:document.querySelector<HTMLElement>('[data-site-root]')!,session});}finally{log({report});console.log('REPORT\n'+report.join('\n'));}
  }finally{Element.prototype.getBoundingClientRect=rect;globalThis.fetch=realFetch;session?.destroy();db.close();}
 },1800000);

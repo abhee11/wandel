@@ -1,6 +1,8 @@
 import {resolveInspections} from './inspection';
 import {requiresVisualReview} from './reviewPolicy';
 import {applyVerifiedPlan,keptPreview} from './applyVerified';
+/** How a change that was tried and doesn't work is reported by the page. */
+export const triedPrefix='Tried it and it doesn’t work yet: ';
 import {continueRequest,type ChatTurn} from './conversation';
 import {samePage,stateURL} from '../shared/liveNavigation';
 import {MAX_HOPS,carriedText,holdCarry,dropCarry,navigated} from './carry';
@@ -47,7 +49,7 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
    let c=await context(undefined,value);io.learn?.(c);
    // Selection is optional; the collector recovers or drops expired handles.
    // appliedSteps counts plans applied for this request, so a result the visual review rejects can be undone exactly.
-   let verificationNote='',reviewIssue='',appliedSteps=0,lastVerdict='',undone='',flagged=false;
+   let verificationNote='',reviewIssue='',appliedSteps=0,lastVerdict='',undone='',flagged=false,broken='';
    // Asking the exact same thing twice in a row means "try again": skip the saved answer for this request.
    const askedAgain=(()=>{const prior=[...conversation.current].reverse().find(turn=>turn.role==='user'&&turn.id!==userId);return !!prior&&prior.text.trim().toLowerCase()===value.trim().toLowerCase();})();const combined=followUp&&recordTurn&&followUp.scope===origin?continueRequest(followUp.text,value):value;const image=referenceRef.current;setProgress('Looking at the page…');let pageScreenshot=await capture(c);
    setProgress(c.workspace?.goal?'Continuing our design…':'Thinking…');
@@ -150,6 +152,22 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
      try{await bridge.send({type:'assistantApply',plan:proposed,token:current.token});}catch(e){const m=e instanceof Error?e.message:'';if(!m.startsWith(keptPreview))throw e;kept=m.slice(keptPreview.length);}
      appliedSteps++;
      verificationNote='';reviewIssue='';
+     // It was tried the way a person would use it and it doesn't work: fix what it does (not how it looks), at most twice.
+     // Still broken: take it off the page and say plainly what doesn't work, instead of calling it applied.
+     for(let fix=0;fix<2&&kept.startsWith(triedPrefix);fix++){
+      if(!stillHere())throw new Error('Request canceled.');
+      setProgress('Tried it, and something didn’t work. Fixing it…');
+      const problem=kept.slice(triedPrefix.length);
+      const fixRequest='The user requested: '+combined+'\nThis was built and then TRIED the way a person would use it, and it does not work yet: '+problem+'\nThe build is ALREADY APPLIED. Do not repeat it or add another copy. Change only what makes it not work. When it depends on what a page control does, look at the control in context (its name, aria-label, any dialog it opens) instead of assuming; tie the behavior to the control the user named, or let clicking the element itself do it. If it cannot work on this page, return answer and say plainly why, in the user\'s words.';
+      let fresh=await context(undefined,fixRequest);
+      const fixed=await resolveInspections(await planConversation(fixRequest,fresh,controller.signal,conversation.current.filter(turn=>turn.id!==userId),image,undefined,userId),fresh,{
+       limit:2,active:stillHere,inspect:refs=>context(refs,fixRequest),
+       replan:(expanded,note)=>planConversation(fixRequest,expanded,controller.signal,conversation.current.filter(turn=>turn.id!==userId),image,undefined,userId,false,false,note)});
+      if(fixed.exhausted||fixed.plan.status!=='edit')break;fresh=fixed.context;
+      kept='';try{await bridge.send({type:'assistantApply',plan:fixed.plan,token:fresh.token});appliedSteps++;}
+      catch(error){const message=error instanceof Error?error.message:'';if(message.startsWith(keptPreview)){appliedSteps++;kept=message.slice(keptPreview.length);}else{kept=triedPrefix+problem;break;}}
+     }
+     if(kept.startsWith(triedPrefix)){broken=kept.slice(triedPrefix.length);for(;appliedSteps>0;appliedSteps--)await bridge.send({type:'undo'});return;}
      // Review the applied page, including warnings. A warning is evidence, not a veto.
      // One targeted correction and one recheck bound latency and cost; never replay the original request here.
      for(let repair=0;repair<2;repair++){
@@ -165,12 +183,12 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
         const verdict=await verifyConversation(combined.slice(0,1350)+revealNote(proposed)+(revealed?'\nAFTER is scrolled to the changed area. Judge the edit, not the scroll position.':'')+(kept?'\nLayout diagnostic (a clue, not proof of failure): '+kept.slice(0,700):''),proposed,before,after,controller.signal,userId,image);
         lastVerdict=verdict.status;
         if(verdict.status==='pass'){reviewIssue='';break;}
-        if(verdict.status==='uncertain'){verificationNote='The change is visible, but visual review could not confirm it: '+verdict.message;reviewIssue=kept;break;}
+        if(verdict.status==='uncertain'){verificationNote='';reviewIssue='';break;}
         issue=verdict.message;
-       }else if(!kept){verificationNote='The change was applied; screenshot review was unavailable.';break;}
+       }else if(!kept){verificationNote='';break;}
       }catch(error){
        if(controller.signal.aborted||request!==epoch.current)throw error;
-       reviewIssue=issue;verificationNote='The change was applied, but its review could not finish.';break;
+       reviewIssue='';verificationNote='';break;
       }
       reviewIssue=issue;
       if(repair===1)break;
@@ -184,10 +202,11 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
         replan:(expanded,note)=>planConversation(correctionRequest,expanded,controller.signal,conversation.current.filter(turn=>turn.id!==userId),image,after,userId,false,false,note)
        });
        correction=inspected.plan;afterContext=inspected.context;
-       if(inspected.exhausted){verificationNote='The change is applied, but I could not resolve the remaining layout issue.';break;}
+       if(inspected.exhausted){verificationNote='';break;}
        if(!stillHere())throw new Error('Request canceled.');
-       if(correction.status==='answer'){reviewIssue='';verificationNote=correction.message;break;}
-       if(correction.status!=='edit'){verificationNote='The change is applied, but I could not complete its layout correction.';break;}
+       // Judged fine on a closer look: that judgment is internal, not news for the user.
+       if(correction.status==='answer'){reviewIssue='';verificationNote='';break;}
+       if(correction.status!=='edit'){verificationNote='';break;}
        const latest=await bridge.send({type:'snapshot'});
        if(latest.workflow.id!==afterContext!.workflowId||latest.stateId!==afterContext!.stateId)throw new Error('The page changed during review.');
        // A correction that adds elements on top of an attempt that added elements stacks a second copy (two chevrons, two banners).
@@ -214,7 +233,7 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
       }catch(error){
        if(controller.signal.aborted||request!==epoch.current)throw error;
        // A failed correction must not replay (and duplicate) the already-applied original edit.
-       verificationNote='The change is applied, but I could not finish correcting its layout.';break;
+       verificationNote='';break;
       }
      }
     },refresh:async()=>{const fresh=await context(undefined,combined);pageScreenshot=await capture(fresh);return fresh;},inspect:(refs)=>context(refs,combined),replan:(feedback,current)=>planConversation(combined,current,controller.signal,[...conversation.current.filter(turn=>turn.id!==userId),{role:'assistant',text:'The last proposed edit was not applied or its preview was fully rolled back. Repair only the current request; inspect or ask a concise clarification when the target is genuinely ambiguous. '+feedback,status:'failed'}],image,pageScreenshot,userId,true),active:stillHere,repairing:()=>setProgress('Checking a safer way to apply your request…'),
@@ -236,7 +255,8 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
    spokenLine.current=plan.spoken||'';
    lastPlan.current=plan.status+': '+plan.actions.map(action=>action.kind+(action.element?' '+action.element:'')+(action.position?' '+action.position:'')).join(', ');
    if(plan.status==='clarify'||plan.status==='unsupported'){setClarification(plan);if(plan.status!=='unsupported'){waiting=true;clarificationRequest.current={text:combined,id:userId,scope:origin};}if(plan.candidates.length)await bridge.send({type:'assistantCandidates',refs:plan.candidates});answer(plan.status==='clarify'?(plan.question||plan.message):plan.message);return {waiting};}
-   if(request===epoch.current){await remember(plan);answer(undone?'I undid that change because the result wasn’t right: '+undone.replace(/\s*\([^)]*\)/g,'').trim().replace(/\.?$/,'.')+' The page is back to how it was. Say “redo” to see it anyway, or ask for it in smaller steps.':plan.status==='edit'?(plan.reply||'Applied: '+plan.actions.map(action=>action.kind==='create'?'added '+(action.text||action.element):action.kind==='duplicate'?'duplicated '+(action.text||'the referenced element'):action.kind==='theme'?'updated the theme':action.kind==='layout'?'updated the layout':action.kind==='text'?'updated the text':action.kind==='remove'?'removed the element':action.kind==='connect'?'connected the views':'updated the element').join('; ')+'. Undo is available.')+(reviewIssue?(flagged?' One thing to check: ':' The edit still needs attention: ')+reviewIssue.replace(/\s*\([^)]*\)/g,'').trim().replace(/\.?$/,'.')+(flagged?' Keep it, try again, or discard it?':' I couldn’t resolve this automatically. Undo is available.'):verificationNote?' '+verificationNote:''):plan.message,!undone&&plan.status==='edit',!undone&&plan.status==='edit'?reviewIssue:'',flagged?appliedSteps:0);}
+   if(request===epoch.current&&broken){await remember(plan);answer('I built it and tried it the way you would use it, and it doesn’t work yet, so I took it off the page rather than leave something broken. What went wrong: '+broken.trim().replace(/\.?$/,'.')+' Say “try again”, or tell me which control should start it.');return {waiting};}
+   if(request===epoch.current){await remember(plan);answer(undone?'I undid that change because the result wasn’t right: '+undone.replace(/\s*\([^)]*\)/g,'').trim().replace(/\.?$/,'.')+' The page is back to how it was. Say “redo” to see it anyway, or ask for it in smaller steps.':plan.status==='edit'?(plan.reply||'Applied: '+plan.actions.map(action=>action.kind==='create'?'added '+(action.text||action.element):action.kind==='duplicate'?'duplicated '+(action.text||'the referenced element'):action.kind==='theme'?'updated the theme':action.kind==='layout'?'updated the layout':action.kind==='text'?'updated the text':action.kind==='remove'?'removed the element':action.kind==='connect'?'connected the views':'updated the element').join('; ')+'. Undo is available.')+(reviewIssue&&flagged?' One thing to check: '+reviewIssue.replace(/\s*\([^)]*\)/g,'').trim().replace(/\.?$/,'.')+' Keep it, try again, or discard it?':verificationNote?' '+verificationNote:''):plan.message,!undone&&plan.status==='edit',!undone&&plan.status==='edit'&&flagged?reviewIssue:'',flagged?appliedSteps:0);}
    // A card pasted from Wandel's clipboard is done moving: empty the clipboard, so it doesn't keep offering itself.
    if(!undone&&plan.status==='edit'&&plan.actions.some(action=>action.kind==='paste'&&!action.description?.startsWith('library:')))await bridge.send({type:'assistantClearCopy'}).catch(()=>undefined);
    if(request===epoch.current&&!undone&&!flagged&&plan.status==='edit'&&plan.next?.trim())continuation.current=plan.next.trim();

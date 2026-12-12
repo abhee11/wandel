@@ -416,7 +416,7 @@ export class Session {
       if(closer&&modalId&&/^(cancel|close|done|dismiss|not now|stop|×|✕|✖|x)$/i.test((closer.getAttribute('aria-label')||closer.textContent||'').trim())&&this.workflow.edges.some(edge=>edge.from===this.stateId&&edge.source==='modal:'+modalId+':close')){event.preventDefault();event.stopImmediatePropagation();this.click('modal:'+modalId+':close');return;}
       // A prototype behavior on the clicked element (expand, collapse, reveal, relabel) runs in place of the page's own click.
       const clicked=event.composedPath()[0] instanceof Element?event.composedPath()[0] as Element:target;
-      const behaviors=this.renderer.behaviors.forClick(clicked);if(behaviors){if(!Behaviors.keepsDefault(clicked))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.renderer.behaviors.run(b.effects,b.key);
+      const behaviors=this.renderer.behaviors.forClick(clicked);if(behaviors&&Behaviors.additive(behaviors)){for(const b of behaviors)this.renderer.behaviors.run(b.effects,b.key);return;}if(behaviors){if(!Behaviors.keepsDefault(clicked))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.renderer.behaviors.run(b.effects,b.key);
         // The app's own option of a switcher Wandel extended (General beside a copied Test) goes back to its screen from a screen a copy opened.
         const group=this.renderer.behaviors.groupFor(clicked),siblings=group?this.siblingSources('',group):[],self=this.renderer.sourcesFor(clicked).find(source=>siblings.includes(source))||'',back=group?this.returnThrough(siblings,self):undefined;if(back)this.click(back.source,'click',back);
         return;}
@@ -708,6 +708,9 @@ export class Session {
           catch(error){this.workflow=previous;this.stateId=previousState;this.dirty=dirty;this.history.past=past;this.history.future=future;this.render(true);throw new Error(rolledBackPreview+(error instanceof Error?error.message:'The preview did not pass verification.'));}
           // Layout checks are evidence for AI review, not automatic rollback decisions.
           planChecks=verify;try{verify();}catch(error){flagged=error instanceof Error?error.message:'A layout check did not pass.';}
+          // Try what was built, as a person would, before saying it is done; problems go back to the planner to fix.
+          if(!flagged){const before=new Set(previous.states.flatMap(state=>state.operations.map(op=>op.id)));const added=next.states.flatMap(state=>state.operations).filter(op=>!before.has(op.id));
+           if(added.some(op=>op.kind==='behavior')){let tried:string[]=[];try{tried=this.renderer.rehearse(added);}finally{this.render(true);}if(tried.length)flagged='Tried it and it doesn’t work yet: '+tried.slice(0,3).join(' ');}}
           if(!flagged&&cosmetic)flagged=cosmetic;
         });
         this.assistantCheckpoint={...checkpoint,after:JSON.stringify(this.workflow)};this.revealChecks=planChecks?{verify:planChecks,workflow:this.assistantCheckpoint.after}:null;
