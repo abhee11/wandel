@@ -12,8 +12,10 @@ import {reportFailure,type planConversation as PlanConversation,type verifyConve
 type Ref<T>={current:T};
 /** Execution and review share the plan's intended visibility: content that only a click or hover shows is meant to be absent from AFTER. */
 export function revealNote(plan:AssistantPlan){
- const shown=plan.actions.some(action=>action.kind==='behavior'&&(action.event==='click'||action.event==='hover')&&action.effects?.some(effect=>effect.action==='show'||effect.action==='toggle'));
- return shown?'\nThe plan shows some content only after a click or hover. It is correctly hidden in AFTER; do not report it as missing. Its layout is checked by Wandel when it is shown.':'';
+ const behaviors=plan.actions.filter(action=>action.kind==='behavior'),moving=(effect:{action:string})=>['show','hide','toggle'].includes(effect.action);
+ const later=behaviors.some(action=>(action.event==='click'||action.event==='hover'||!!action.condition)&&action.effects?.some(moving));
+ // AFTER is the page before anyone clicks: a mode is off, so what it shows is hidden and what it replaces still shows.
+ return later?'\nAFTER shows the page before anyone clicks anything: content the plan shows only after a click, a hover or while a mode is on is correctly hidden, and controls the plan hides then (such as the ones a mode replaces) correctly still show. Do not report either; Wandel clicks through the journey itself and checks what shows and hides then.':'';
 }
 /** Everything one request touches outside itself: the page (bridge, context, capture), the AI (planConversation,
  * verifyConversation) and the chat (answer, progress, the refs the panel keeps). The panel passes its own; the

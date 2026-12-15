@@ -17,4 +17,5 @@ export function contextName(el:HTMLElement,full=false):string{
 }
 
 function readable(el:HTMLElement){for(let node:HTMLElement|null=el;node;node=parentOf(node)){const style=getComputedStyle(node);// aria-hidden text is still on screen (a slide's label announced elsewhere, say), so the AI sees it too.
-  if(node.hidden||node.matches('[disabled],[aria-disabled=true]')||style.display==='none'||style.visibility==='hidden')return false;}return true;}
+  // A disabled control's label is still on screen (Generate before anything is ticked), so it is read like any other; flag d says it is disabled.
+  if(node.hidden||style.display==='none'||style.visibility==='hidden')return false;}return true;}

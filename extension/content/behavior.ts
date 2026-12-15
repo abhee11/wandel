@@ -134,6 +134,8 @@ export class Behaviors{
  /** A registered behavior by its key, for trying it out: a click's source and effects, or a followed behavior's effects and test. */
  entry(key:string){for(const [source,list] of this.click){const found=list.find(item=>item.key===key);if(found)return {kind:'click' as const,source,effects:found.effects};}
   const follow=this.following.find(item=>item.key===key);return follow?{kind:'follow' as const,effects:follow.effects,test:follow.test}:null;}
+ /** Every element a behavior shows, hides or toggles: it coming and going is meant. */
+ moving(){const els:HTMLElement[]=[];for(const list of this.click.values())for(const item of list)for(const effect of item.effects)if(['show','hide','toggle'].includes(effect.action))els.push(effect.el);for(const item of this.following)for(const effect of item.effects)if(['show','hide','toggle'].includes(effect.action))els.push(effect.el);return els;}
  /** Ends any click-started editing, as clicking away would. */
  endAllEdits(){for(const el of [...this.editing.keys()])this.endEdit(el);}
  follow(effects:Effect[],key:string,test:(data:Record<string,string>)=>boolean){if(this.keys.has(key))return;this.keys.add(key);for(const effect of effects)if(effect.action==='edit')this.edits.set(effect.el,effect.value||key);this.following.push({effects,key,test,on:false});}

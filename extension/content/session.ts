@@ -1,4 +1,5 @@
 import {Behaviors} from './behavior';
+import {journey} from './journey';
 import {holdCopy,clearCopy} from './tabClipboard';
 import {showSharedNotice,clearSharedNotice,signInPage,sharedLeftKey} from './sharedNotice';
 import type {SharedWait} from '../shared/liveNavigation';
@@ -28,6 +29,8 @@ import {findDrop,floats,type Drop} from './dropTarget';
 import {screenDataKeys} from './blockData';
 import {publicSnapshot,capturePage,captureNative,pageOf,type PageCopy} from './publicSnapshot';
 const behindModal=['pointerdown','mousedown','pointerup','mouseup','click'];
+/** The parts of a press before its click: the app reacts to these too (menus pick an item on pointerup, cards fold on mousedown). */
+const pressEvents=['pointerdown','mousedown','pointerup','mouseup','touchstart','touchend'];
 const staleTabMessage='This prototype changed in another tab. Reload this tab to continue. Changes made here since then were not saved.';
 import {compileFlow,buttonTheme} from '../ai/flow';
 import {BatchSchema} from '../ai/planSchema';
@@ -94,7 +97,7 @@ export class Session {
   constructor(public root:HTMLElement,public repository:Repository,public url:URL, private options:{ historyStore?:{read(id:string):Promise<unknown>;write(id:string,value:unknown):Promise<void>};assistantEnabled?:boolean;liveNavigation?:LiveNavigation;connectionViewport?:()=>{width:number;height:number};externalConnections?:boolean;requestConnections?:()=>void|Promise<void>;directSelection?:boolean;requestSectionChat?:(rect:DOMRect,label:string)=>void;requestSave?:()=>void;viewer?:boolean;pageCopies?:{write(copy:PageCopy):Promise<void>;read(workflowId:string):Promise<PageCopy[]>};requestSignIn?:()=>Promise<void>;requestClose?:()=>Promise<void>;requestPlan?:(prompt:string,selection:Selection)=>Promise<unknown> } = {}) {
     this.projectionActive=!!options.directSelection;this.workflow=createWorkflow(url);this.stateId=this.workflow.entry;
     this.renderer=new Renderer(root,id=>this.click(id),id=>{if(this.runningConnections)this.click(id);else{const node=this.renderer.owned.get(id);if(node)this.select(node);}});
-    this.renderer.onDataSet=()=>{if(this.runningConnections)publishShared(this.replayData);};
+    this.renderer.onDataSet=()=>{if(this.runningConnections)publishShared(this.replayData);};this.renderer.afterTakeover=el=>this.closeHostMenu(el);
     this.renderer.onReveal=issues=>this.revealed(issues);
     document.addEventListener('visibilitychange',this.checkStale);window.addEventListener('focus',this.checkStale);
     for(const type of behindModal)window.addEventListener(type,this.modalGuard,true);
@@ -110,7 +113,7 @@ export class Session {
     window.addEventListener('change',this.connectionChange,true);window.addEventListener('keydown',this.connectionEnter,true);window.addEventListener('dx-progress-done',this.progressDone,true);window.addEventListener('click',this.handleClick,true);window.addEventListener('input',this.inputMirror,true);window.addEventListener('change',this.inputMirror,true);
     window.addEventListener('pointermove',this.hover,true);
     window.addEventListener('keydown',this.escape,true);window.addEventListener('keyup',this.keyup,true);
-    window.addEventListener('dragstart',this.nativeDrag,true);window.addEventListener('pointerdown',this.dragStart,true);window.addEventListener('pointermove',this.dragMove,true);window.addEventListener('pointerup',this.dragEnd,true);window.addEventListener('pointercancel',this.cancelDrag,true);window.addEventListener('blur',this.blur);
+    window.addEventListener('dragstart',this.nativeDrag,true);window.addEventListener('pointerdown',this.dragStart,true);window.addEventListener('pointermove',this.dragMove,true);window.addEventListener('pointerup',this.dragEnd,true);window.addEventListener('pointercancel',this.cancelDrag,true);for(const type of pressEvents)window.addEventListener(type,this.pressGuard,true);window.addEventListener('blur',this.blur);
   }
   // Returning to a page restores the draft last edited there; Start new workflow is an explicit choice.
   async init() {if(!await this.resumeLive())await this.loadRoute();this.emit();this.schedulePageCopy(2500,true);}
@@ -416,7 +419,7 @@ export class Session {
       if(closer&&modalId&&/^(cancel|close|done|dismiss|not now|stop|×|✕|✖|x)$/i.test((closer.getAttribute('aria-label')||closer.textContent||'').trim())&&this.workflow.edges.some(edge=>edge.from===this.stateId&&edge.source==='modal:'+modalId+':close')){event.preventDefault();event.stopImmediatePropagation();this.click('modal:'+modalId+':close');return;}
       // A prototype behavior on the clicked element (expand, collapse, reveal, relabel) runs in place of the page's own click.
       const clicked=event.composedPath()[0] instanceof Element?event.composedPath()[0] as Element:target;
-      const behaviors=this.renderer.behaviors.forClick(clicked);if(behaviors&&Behaviors.additive(behaviors)){for(const b of behaviors)this.renderer.behaviors.run(b.effects,b.key);return;}if(behaviors){if(!Behaviors.keepsDefault(clicked))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.renderer.behaviors.run(b.effects,b.key);
+      const behaviors=this.renderer.behaviors.forClick(clicked);if(behaviors&&Behaviors.additive(behaviors)){for(const b of behaviors)this.renderer.behaviors.run(b.effects,b.key);return;}if(behaviors){if(!Behaviors.keepsDefault(clicked))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.renderer.behaviors.run(b.effects,b.key);this.closeHostMenu(clicked);
         // The app's own option of a switcher Wandel extended (General beside a copied Test) goes back to its screen from a screen a copy opened.
         const group=this.renderer.behaviors.groupFor(clicked),siblings=group?this.siblingSources('',group):[],self=this.renderer.sourcesFor(clicked).find(source=>siblings.includes(source))||'',back=group?this.returnThrough(siblings,self):undefined;if(back)this.click(back.source,'click',back);
         return;}
@@ -507,6 +510,22 @@ export class Session {
     if(this.destroyed)return;    clearTimeout(this.draftTimer);this.draftPending=true;this.draftTimer=setTimeout(()=>{this.draftPending=false;const work=this.queue.then(()=>this.checkpoint());this.queue=work.catch(this.gestureError);},500);
   }
   /** The dimming around a prototype modal is only a shadow, so the real page behind it is still there. A click on it must never reach the application. */
+  /** A click Wandel takes over is the whole press: the app never sees its pointer or mouse events either, as it never sees the click. A copy of an app's menu item has none of the app's handlers, so letting the press through let the page act on it as on any other spot (closing the card it sits in). */
+  private pressGuard=(event:Event)=>{
+    if(this.renderer.forwarding||this.selecting||!this.projectionActive||!this.enabled)return;
+    const origin=event.composedPath()[0];if(!(origin instanceof Element))return;
+    const found=this.renderer.behaviors.forClick(origin);if(!found||Behaviors.additive(found))return;
+    event.stopImmediatePropagation();
+  };
+  /** After Wandel's own item in an app's menu runs, the menu closes as it does after any pick: its opener is pressed again, the way a person closes it. */
+  private closeHostMenu(el:Element){
+    if(!el.closest('[data-dx-owned]'))return;const menu=el.closest<HTMLElement>('[role=menu],[role=listbox]');if(!menu||menu.closest('[data-dx-owned]'))return;
+    const byId=(id:string|null)=>id?document.getElementById(id):null,opener=(menu.id?document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`):null)||byId(menu.getAttribute('aria-labelledby'));
+    if(!opener||opener.getAttribute('aria-expanded')!=='true'||menu.contains(opener))return;
+    queueMicrotask(()=>{if(!opener.isConnected||opener.getAttribute('aria-expanded')!=='true')return;this.renderer.forwarding=true;try{firePress(opener);}finally{this.renderer.forwarding=false;}});
+  }
+  /** Presses an element for real and waits for the page to settle, as a person would before the next click. */
+  private async press(el:HTMLElement){firePress(el);await settle();}
   private modalGuard=(event:Event)=>{
     if(!this.runningConnections)return;
     const state=this.workflow.states.find(entry=>entry.id===this.stateId);if(state?.presentation!=='modal'&&state?.presentation!=='drawer')return;
@@ -710,7 +729,10 @@ export class Session {
           planChecks=verify;try{verify();}catch(error){flagged=error instanceof Error?error.message:'A layout check did not pass.';}
           // Try what was built, as a person would, before saying it is done; problems go back to the planner to fix.
           if(!flagged){const before=new Set(previous.states.flatMap(state=>state.operations.map(op=>op.id)));const added=next.states.flatMap(state=>state.operations).filter(op=>!before.has(op.id));
-           if(added.some(op=>op.kind==='behavior')){let tried:string[]=[];try{tried=this.renderer.rehearse(added);}finally{this.render(true);}if(tried.length)flagged='Tried it and it doesn’t work yet: '+tried.slice(0,3).join(' ');}}
+           if(added.some(op=>op.kind==='behavior')){let tried:string[]=[];
+            // First the whole journey with real clicks, through the app's own handlers too; then each behavior on its own.
+            const values={...this.replayData};try{tried=await this.renderer.trial(()=>journey(added,this.renderer.behaviors,this.root,{press:el=>this.press(el),skip:el=>this.renderer.sourcesFor(el).some(source=>!!this.lead(source,'click'))}));}finally{for(const key of Object.keys(this.replayData))delete this.replayData[key];Object.assign(this.replayData,values);this.render(true);}
+            if(!tried.length)try{tried=this.renderer.rehearse(added);}finally{this.render(true);}if(tried.length)flagged='Tried it and it doesn’t work yet: '+tried.slice(0,3).join(' ');}}
           if(!flagged&&cosmetic)flagged=cosmetic;
         });
         this.assistantCheckpoint={...checkpoint,after:JSON.stringify(this.workflow)};this.revealChecks=planChecks?{verify:planChecks,workflow:this.assistantCheckpoint.after}:null;
@@ -1010,5 +1032,14 @@ export class Session {
     if(editing.includes(c.type)&&!['copyPrompt','duplicateElement'].includes(c.type)&&this.assistant){const selected=this.findSelected();this.assistant.recordExternal('Manual '+c.type+' applied',selected?[selected]:[]);}
     this.emit();return this.snapshot();
   }
-  destroy(){if(this.destroyed)return;this.destroyed=true;clearTimeout(this.copyTimer);this.staleBanner?.remove();for(const type of behindModal)window.removeEventListener(type,this.modalGuard,true);document.removeEventListener('visibilitychange',this.checkStale);window.removeEventListener('focus',this.checkStale);this.stopWatch?.();this.assistant?.reset();this.closeComparison?.();this.closeLayouts?.();clearTimeout(this.draftTimer);window.removeEventListener('change',this.connectionChange,true);window.removeEventListener('keydown',this.connectionEnter,true);window.removeEventListener('dx-progress-done',this.progressDone,true);window.removeEventListener('input',this.inputMirror,true);window.removeEventListener('change',this.inputMirror,true);if(this.selectionFrame!==undefined)window.cancelAnimationFrame(this.selectionFrame);this.selectionFrame=undefined;window.removeEventListener('scroll',this.paintSelection,true);window.removeEventListener('resize',this.paintSelection);this.selectionOutline.remove();this.pageEditor.destroy();this.cancelDrag();window.removeEventListener('dragstart',this.nativeDrag,true);window.removeEventListener('pointerdown',this.dragStart,true);window.removeEventListener('pointermove',this.dragMove,true);window.removeEventListener('pointerup',this.dragEnd,true);window.removeEventListener('pointercancel',this.cancelDrag,true);window.removeEventListener('blur',this.blur);this.observer.disconnect();clearTimeout(this.timer);window.removeEventListener('click',this.handleClick,true);window.removeEventListener('pointermove',this.hover,true);window.removeEventListener('keydown',this.escape,true);window.removeEventListener('keyup',this.keyup,true);this.renderer.reset();this.outline.remove();this.listeners.clear();}
+  destroy(){if(this.destroyed)return;this.destroyed=true;clearTimeout(this.copyTimer);this.staleBanner?.remove();for(const type of behindModal)window.removeEventListener(type,this.modalGuard,true);for(const type of pressEvents)window.removeEventListener(type,this.pressGuard,true);document.removeEventListener('visibilitychange',this.checkStale);window.removeEventListener('focus',this.checkStale);this.stopWatch?.();this.assistant?.reset();this.closeComparison?.();this.closeLayouts?.();clearTimeout(this.draftTimer);window.removeEventListener('change',this.connectionChange,true);window.removeEventListener('keydown',this.connectionEnter,true);window.removeEventListener('dx-progress-done',this.progressDone,true);window.removeEventListener('input',this.inputMirror,true);window.removeEventListener('change',this.inputMirror,true);if(this.selectionFrame!==undefined)window.cancelAnimationFrame(this.selectionFrame);this.selectionFrame=undefined;window.removeEventListener('scroll',this.paintSelection,true);window.removeEventListener('resize',this.paintSelection);this.selectionOutline.remove();this.pageEditor.destroy();this.cancelDrag();window.removeEventListener('dragstart',this.nativeDrag,true);window.removeEventListener('pointerdown',this.dragStart,true);window.removeEventListener('pointermove',this.dragMove,true);window.removeEventListener('pointerup',this.dragEnd,true);window.removeEventListener('pointercancel',this.cancelDrag,true);window.removeEventListener('blur',this.blur);this.observer.disconnect();clearTimeout(this.timer);window.removeEventListener('click',this.handleClick,true);window.removeEventListener('pointermove',this.hover,true);window.removeEventListener('keydown',this.escape,true);window.removeEventListener('keyup',this.keyup,true);this.renderer.reset();this.outline.remove();this.listeners.clear();}
 }
+/** A real press: pointer, mouse and click events at the element's centre, so the page's own handlers run as for a person's click. */
+function firePress(el:HTMLElement){
+  const r=el.getBoundingClientRect(),at={bubbles:true,cancelable:true,composed:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0};
+  const Pointer=typeof PointerEvent==='function'?PointerEvent:MouseEvent,pointer=(type:string,buttons:number)=>new Pointer(type,{...at,buttons,pointerId:1,isPrimary:true,pointerType:'mouse'} as PointerEventInit);
+  el.dispatchEvent(pointer('pointerdown',1));el.dispatchEvent(new MouseEvent('mousedown',{...at,buttons:1}));if(el.isConnected&&typeof el.focus==='function')el.focus({preventScroll:true});
+  el.dispatchEvent(pointer('pointerup',0));el.dispatchEvent(new MouseEvent('mouseup',{...at,buttons:0}));el.dispatchEvent(new MouseEvent('click',{...at,buttons:0}));
+}
+/** Resolves once the page stops changing for a moment (at most 1.5 s). */
+function settle(){return new Promise<void>(resolve=>{let quiet:ReturnType<typeof setTimeout>;const done=()=>{watcher.disconnect();clearTimeout(quiet);clearTimeout(limit);resolve();};const watcher=new MutationObserver(()=>{clearTimeout(quiet);quiet=setTimeout(done,150);});watcher.observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true});quiet=setTimeout(done,150);const limit=setTimeout(done,1500);});}

@@ -2,8 +2,8 @@ import {editableNow,selectRows,selectBox,type Behaviors,type Effect} from './beh
 import type {Operation} from '../shared/model';
 
 /** Visible as far as styles go: nothing on the way up is display:none or hidden. */
-const shown=(el:HTMLElement)=>{for(let node:HTMLElement|null=el;node;node=node.parentElement)if(node.hidden||getComputedStyle(node).display==='none')return false;return el.isConnected;};
-const label=(el:HTMLElement)=>`“${((el.getAttribute('aria-label')||el.textContent||el.tagName).replace(/\s+/g,' ').trim()).slice(0,50)}”`;
+export const shown=(el:HTMLElement)=>{for(let node:HTMLElement|null=el;node;node=node.parentElement)if(node.hidden||getComputedStyle(node).display==='none')return false;return el.isConnected;};
+export const label=(el:HTMLElement)=>`“${((el.getAttribute('aria-label')||el.textContent||el.tagName).replace(/\s+/g,' ').trim()).slice(0,50)}”`;
 
 /**
  * Tries the behaviors a change just added, the way a person would use them, without clicking the app's own controls:

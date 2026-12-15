@@ -114,6 +114,12 @@ export class Renderer {
   rehearse(ops:Operation[]){const saved={...this.data};const share=this.onDataSet;this.onDataSet=undefined;
     try{return rehearse(ops,this.behaviors,this.data,data=>this.updateData(data),this.root);}
     finally{this.behaviors.endAllEdits();for(const key of Object.keys(this.data))if(!Object.hasOwn(saved,key))delete this.data[key];Object.assign(this.data,saved);this.onDataSet=share;}}
+  /** Runs a trial of the page (real clicks), then puts every prototype value back as it was; the caller re-renders. */
+  async trial<T>(run:()=>Promise<T>):Promise<T>{const saved={...this.data};const share=this.onDataSet;this.onDataSet=undefined;
+    try{return await run();}
+    finally{this.behaviors.endAllEdits();for(const key of Object.keys(this.data))if(!Object.hasOwn(saved,key))delete this.data[key];Object.assign(this.data,saved);this.onDataSet=share;}}
+  /** Called after Wandel takes over a click, with the clicked element, so the session can close an app menu it sat in. */
+  afterTakeover?:(el:Element)=>void;
   /** Called after a behavior stores a prototype value, so the session can share it. */
   onDataSet?:()=>void;
   private wireValues(){this.behaviors.data=()=>this.data;this.behaviors.onSet=(key,value)=>{this.data[key]=value;this.updateData(this.data);this.onDataSet?.();};}
@@ -366,6 +372,7 @@ export class Renderer {
       return;
     }
     if(op.kind==='behavior'){
+      if(op.event==='click')enableCopy(target);
       const effects=op.effects.map(effect=>{const found=this.onPeer(resolve(effect.target,this.root,this.owned)),el=found&&effect.path?atRowPath(found,effect.path):found;if(!el)throw new Error(`An element this behavior changes is missing: “${(effect.target.name||effect.target.text||effect.target.tag).slice(0,60)}”.`);
         // Aimed inside a row with checkboxes: remember where in the row, so it lands on each ticked row.
         // (A later change may add the checkboxes; then the spot is found on the first click.)
@@ -447,7 +454,7 @@ export class Renderer {
   }
   captureClick=(event:MouseEvent)=>{
     // Tiles, choices and disclosures inside composed blocks keep local prototype state.
-    const origin=event.composedPath()[0] instanceof Element?event.composedPath()[0] as Element:event.target as Element,behaviors=this.behaviors.forClick(origin);if(behaviors){if(Behaviors.additive(behaviors)){for(const b of behaviors)this.behaviors.run(b.effects,b.key);return;}if(!Behaviors.keepsDefault(origin))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.behaviors.run(b.effects,b.key);return;}
+    const origin=event.composedPath()[0] instanceof Element?event.composedPath()[0] as Element:event.target as Element,behaviors=this.behaviors.forClick(origin);if(behaviors){if(Behaviors.additive(behaviors)){for(const b of behaviors)this.behaviors.run(b.effects,b.key);return;}if(!Behaviors.keepsDefault(origin))event.preventDefault();event.stopImmediatePropagation();for(const b of behaviors)this.behaviors.run(b.effects,b.key);this.afterTakeover?.(origin);return;}
     // A tab or menu item also follows its connection, if it has one, after showing its new state.
     if(blockInteract(event.target)&&!(event.target instanceof Element&&event.target.closest('[data-dx-tab],[data-dx-menu-item]'))){event.preventDefault();event.stopImmediatePropagation();return;}
     // One tab or menu item of a composed part is its own source; the session falls back to the whole part.
@@ -460,4 +467,14 @@ export class Renderer {
     if((event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement||event.target instanceof HTMLSelectElement) && target.node.tagName==='LABEL'){event.stopImmediatePropagation();return;}
     event.preventDefault();event.stopImmediatePropagation();this.onClick(target.id);
   };
+}
+/** A copy of a control the app had disabled (Generate before anything is ticked) keeps that look and state; once Wandel gives the copy a click of its own, it has to be clickable. */
+function enableCopy(el:HTMLElement){
+  if(!el.dataset.dxOwned)return;
+  for(const part of [el,...el.querySelectorAll<HTMLElement>('button,input,[aria-disabled]')]){
+    if(part instanceof HTMLButtonElement||part instanceof HTMLInputElement)part.disabled=false;part.removeAttribute('aria-disabled');
+    if(part.style.getPropertyValue('pointer-events')==='none')part.style.removeProperty('pointer-events');
+    if(part.style.getPropertyValue('cursor')==='not-allowed'||part.style.getPropertyValue('cursor')==='default')part.style.setProperty('cursor','pointer','important');
+    const opacity=Number(part.style.getPropertyValue('opacity'));if(opacity&&opacity<1)part.style.setProperty('opacity','1','important');
+  }
 }
