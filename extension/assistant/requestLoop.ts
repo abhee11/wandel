@@ -51,7 +51,7 @@ export async function runRequest(io:RequestIO):Promise<{waiting:boolean}>{
    // appliedSteps counts plans applied for this request, so a result the visual review rejects can be undone exactly.
    let verificationNote='',reviewIssue='',appliedSteps=0,lastVerdict='',undone='',flagged=false,broken='';
    // Asking the exact same thing twice in a row means "try again": skip the saved answer for this request.
-   const askedAgain=(()=>{const prior=[...conversation.current].reverse().find(turn=>turn.role==='user'&&turn.id!==userId);return !!prior&&prior.text.trim().toLowerCase()===value.trim().toLowerCase();})();const combined=followUp&&recordTurn&&followUp.scope===origin?continueRequest(followUp.text,value):value;const image=referenceRef.current;setProgress('Looking at the page…');let pageScreenshot=await capture(c);
+   const askedAgain=(()=>{const prior=[...conversation.current].reverse().find(turn=>turn.role==='user'&&!turn.auto&&turn.id!==userId);return !!prior&&prior.text.trim().toLowerCase()===value.trim().toLowerCase();})();const combined=followUp&&recordTurn&&followUp.scope===origin?continueRequest(followUp.text,value):value;const image=referenceRef.current;setProgress('Looking at the page…');let pageScreenshot=await capture(c);
    setProgress(c.workspace?.goal?'Continuing our design…':'Thinking…');
    lastPlan.current='';
    let plan=await planConversation(combined,talkContext(c),controller.signal,conversation.current.filter(turn=>turn.id!==userId),image,pageScreenshot,userId,askedAgain,true);spokenLine.current=plan.spoken||'';

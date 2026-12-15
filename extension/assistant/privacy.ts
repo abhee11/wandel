@@ -9,8 +9,10 @@ export function contextName(el:HTMLElement,full=false):string{
  const max=full?300:180;
  const aria=el.getAttribute('aria-label');if(aria&&!full)return cleanText(aria);
  if(el instanceof HTMLInputElement||el instanceof HTMLTextAreaElement||el instanceof HTMLSelectElement){const label=[...el.labels||[]].map(node=>contextName(node)).join(' ');return cleanText(label||el.getAttribute('placeholder')||el.getAttribute('name')||'');}
+ // A part Wandel built that is hidden until its mode or menu opens keeps its words, so a later step can find its own Save and choices.
+ const builtHidden=!!el.closest('[data-dx-owned]')&&!readable(el);
  const walker=el.ownerDocument.createTreeWalker(el,NodeFilter.SHOW_TEXT);let text='',node:Node|null;
- while((node=walker.nextNode())&&text.length<max+320){const parent=node.parentElement;if(parent&&!sensitive(parent)&&readable(parent)&&!parent.closest('input,textarea,select,[contenteditable=true]'))text+=' '+node.textContent;}
+ while((node=walker.nextNode())&&text.length<max+320){const parent=node.parentElement;if(parent&&!sensitive(parent)&&(builtHidden||readable(parent))&&!parent.closest('input,textarea,select,[contenteditable=true]'))text+=' '+node.textContent;}
  return cleanText(text,max)||(aria?cleanText(aria,max):'');
 }
 

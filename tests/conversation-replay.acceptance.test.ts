@@ -162,9 +162,9 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
   const next=scopeOf(session.snapshot());if(next===scope)return;scope=next;epoch.current++;
   const moved=reopen.current;reopen.current=null;if(moved){await dropCarry();queue.push(submit(moved.text,false,moved.id,moved.hops||1));}}
  const bridge={send:async(command:Command)=>{const at=generation;await moving;if(at!==generation)throw new Error('Active tab changed. Try again on the current page.');const result=await session.dispatch(command).catch((error:unknown)=>{log({command:command.type,error:error instanceof Error?error.message.slice(0,400):String(error),...(error instanceof Error&&/reading|undefined|null/.test(error.message)?{stack:error.stack?.split('\n').slice(0,8).join(' | ')}:{})});throw error;});await moving;if(at!==generation)throw new Error('Active tab changed. Try again on the current page.');return result;}};
- async function submit(text:string,recordTurn=true,existingId?:string,hops=0):Promise<void>{
+ async function submit(text:string,recordTurn=true,existingId?:string,hops=0,auto=false):Promise<void>{
   const followUp=clarificationRequest.current;clarificationRequest.current=null;const value=text.trim(),request=++epoch.current,origin=scope,userId=existingId||crypto.randomUUID(),controller=new AbortController();
-  if(recordTurn)turns.push({id:userId,role:'user',text:value,status:'sending'} as ChatTurn);log({user:value,hops});
+  if(recordTurn)turns.push({id:userId,role:'user',text:value,status:'sending',...(auto?{auto:true}:{})} as ChatTurn);log({user:value,hops});
   let waiting=false;
   // As the panel does before each request: the team App knowledge for this app and screen.
   setKnowledgeTarget(knowledgeTeam?{team:knowledgeTeam,origin:'https://replay.test',pattern:screenPattern(url)}:null);
@@ -180,7 +180,7 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
   await moving;await panelSees();
   if(waiting)return;
   // As the panel's finally block: a suggested next step runs by itself, at most 4 in a row.
-  const next=continuation.current;continuation.current=null;if(next&&request===epoch.current&&autoSteps<4){autoSteps++;await submit('Next step: '+next,true,undefined,0);}
+  const next=continuation.current;continuation.current=null;if(next&&request===epoch.current&&autoSteps<4){autoSteps++;await submit(next,true,undefined,0,true);}
  }
  try{
   if(spec.knowledge){
