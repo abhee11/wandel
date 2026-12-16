@@ -14,5 +14,5 @@ it('does not silently confuse /profile with another host or a different profile 
  const screens=[{url:'https://example.com/profile'},{url:'https://other.example/profile'},{url:'https://example.com/profile/AmithV'}] as VisitedScreen[];expect(matchingScreens(screens,'/profile','https://example.com')).toEqual([screens[0]]);
 });
 it('bounds conversation context without truncating the current instruction',()=>{
- const text='Add a Feedback card';const combined=conversationInstruction(text,Array.from({length:20},()=>({role:'user' as const,text:'Previous text '.repeat(200)})));expect(combined.length).toBeLessThanOrEqual(1600);expect(combined.endsWith(text)).toBe(true);expect(conversationInstruction('x'.repeat(1600),[{role:'user',text:'hello'}])).toHaveLength(1600);
+ const text='Add a Feedback card';const combined=conversationInstruction(text,Array.from({length:20},()=>({role:'user' as const,text:'Previous text '.repeat(200)})));expect(combined.length).toBeLessThanOrEqual(1600);expect(combined.endsWith(text)).toBe(true);const long='x'.repeat(6000);expect(conversationInstruction(long,[{role:'user',text:'hello'}]).endsWith(long)).toBe(true);
 });

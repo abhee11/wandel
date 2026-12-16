@@ -16,7 +16,9 @@ export function action(kind:AssistantAction['kind'],targets:string[],extra:Parti
 export function response(status:AssistantPlan['status'],message:string,actions:AssistantAction[]=[],candidates:string[]=[]):AssistantPlan{return {status,message,question:status==='clarify'?message:null,candidates,actions};}
 export type AssistantSnapshot={context:PageContext|null;message:string;transactions:{id:string;message:string;createdAt:string}[]};
 
-export const ConversationHistorySchema=z.array(z.object({role:z.enum(['user','assistant']),text:z.string().max(1600),page:z.string().max(300).optional(),status:z.enum(['sending','waiting','sent','failed','stopped']).optional(),error:z.string().max(300).optional()}).strict()).max(24);
+/** The most characters one request may carry: enough for pasted data such as scores and feedback for several metrics. */
+export const INSTRUCTION_LIMIT=20000;
+export const ConversationHistorySchema=z.array(z.object({role:z.enum(['user','assistant']),text:z.string().max(INSTRUCTION_LIMIT),page:z.string().max(300).optional(),status:z.enum(['sending','waiting','sent','failed','stopped']).optional(),error:z.string().max(300).optional()}).strict()).max(24);
 export type ConversationHistory=z.infer<typeof ConversationHistorySchema>;
 
 export const VisualVerdictSchema=z.object({status:z.enum(['pass','revise','uncertain']),message:z.string().min(1).max(600)}).strict();

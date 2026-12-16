@@ -387,3 +387,5 @@
 .dx-team-detail li{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .dx-team-detail li small,.dx-teams .dx-library small{color:var(--dx-muted,#6e6c7f);margin-left:4px}
 .dx-team-detail input[readonly]{width:100%;font-size:12px}
+.dx-chat-length{margin:4px 2px 0;font-size:12px;color:var(--muted,#6b6b7b)}
+.dx-chat-length.is-over{color:#b42318;font-weight:600}

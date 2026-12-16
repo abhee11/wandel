@@ -3,7 +3,7 @@ import {knowledgeService} from './knowledge';
 import {normalizePlan,validatePlanReferences,planContractIssues} from '../../extension/assistant/plan';
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
-import {AssistantPlanSchema,PageContextSchema,ConversationHistorySchema,ReferenceImageSchema,VisualVerdictSchema,type VisualVerdict,response,type AssistantPlan,type PageContext,type ConversationHistory} from '../../extension/assistant/schema';
+import {INSTRUCTION_LIMIT,AssistantPlanSchema,PageContextSchema,ConversationHistorySchema,ReferenceImageSchema,VisualVerdictSchema,type VisualVerdict,response,type AssistantPlan,type PageContext,type ConversationHistory} from '../../extension/assistant/schema';
 import {assistantOutputSchema,assistantInstructions,stepInstructions,layoutInstructions,pageDesignInstructions,referenceInstructions,layoutConversationInstructions,fieldInstructions,conversationInstructions,prototypePageInstructions,chartSectionInstructions,blockInstructions,continuityInstructions,completionInstructions} from '../../extension/assistant/providerSchema';
 import {cleanText} from '../../extension/assistant/privacy';
 import {StyleSchema} from '../../extension/shared/model';
@@ -226,11 +226,11 @@ export function assistantService(db:DB,entitlements:Entitlements,provider:Assist
    return {ok:true};
   }
   if(path.endsWith('/verify')){
-   const input=z.object({instruction:z.string().trim().min(1).max(1600),plan:AssistantPlanSchema,before:ReferenceImageSchema,after:ReferenceImageSchema,reference:ReferenceImageSchema.optional(),requestId:z.string().uuid(),turnId:z.string().uuid().optional()}).strict().parse(decoded);
+   const input=z.object({instruction:z.string().trim().min(1).max(INSTRUCTION_LIMIT),plan:AssistantPlanSchema,before:ReferenceImageSchema,after:ReferenceImageSchema,reference:ReferenceImageSchema.optional(),requestId:z.string().uuid(),turnId:z.string().uuid().optional()}).strict().parse(decoded);
    if(!provider.verify)return {verdict:{status:'uncertain',message:'Visual review is unavailable for this provider.'}};
    return metered(userId,input.requestId,createHash('sha256').update(raw).digest('hex'),async()=>({verdict:await provider.verify!(input)}),input.turnId);
   }
-  const input=z.object({model:z.string().max(60).optional(),instruction:z.string().trim().min(1).max(1600),context:PageContextSchema,history:ConversationHistorySchema.optional(),referenceImage:ReferenceImageSchema.optional(),pageScreenshot:ReferenceImageSchema.optional(),requestId:z.string().uuid(),turnId:z.string().uuid().optional(),steps:z.boolean().optional(),every:z.boolean().optional(),slim:z.boolean().optional(),compact:z.boolean().optional(),capabilities:z.array(z.string().max(30)).max(20).optional(),knowledge:z.object({team:z.string().uuid(),origin:z.string().max(300),pattern:z.string().max(300)}).strict().optional(),retry:z.boolean().optional()}).strict().parse(decoded);
+  const input=z.object({model:z.string().max(60).optional(),instruction:z.string().trim().min(1).max(INSTRUCTION_LIMIT),context:PageContextSchema,history:ConversationHistorySchema.optional(),referenceImage:ReferenceImageSchema.optional(),pageScreenshot:ReferenceImageSchema.optional(),requestId:z.string().uuid(),turnId:z.string().uuid().optional(),steps:z.boolean().optional(),every:z.boolean().optional(),slim:z.boolean().optional(),compact:z.boolean().optional(),capabilities:z.array(z.string().max(30)).max(20).optional(),knowledge:z.object({team:z.string().uuid(),origin:z.string().max(300),pattern:z.string().max(300)}).strict().optional(),retry:z.boolean().optional()}).strict().parse(decoded);
   // What this panel can run. Panels check plans strictly, so a plan never carries a field or move the panel doesn't know:
   // everyMatch reached 0.4.4 panels once and every AI edit failed. Panels from 0.4.8 list what they can do; earlier
   // ones said it with single flags (every from 0.4.5, compact from 0.4.7).
@@ -259,7 +259,7 @@ export function assistantService(db:DB,entitlements:Entitlements,provider:Assist
   const cacheKey=createHash('sha256').update(JSON.stringify({knowledge:appKnowledge?createHash('sha256').update(appKnowledge).digest('hex'):null,instruction:input.instruction.trim().toLowerCase().replace(/\s+/g,' '),context,history:input.history||[],model:input.model||'default',steps:!!input.steps,reference:input.referenceImage?createHash('sha256').update(input.referenceImage).digest('hex'):null,rules:createHash('sha256').update(relevantInstructions({instruction:input.instruction,context,history:input.history,referenceImage:input.referenceImage,steps:input.steps})).digest('hex')})).digest('hex');
   if(!input.retry){const saved=one<{plan:string}>(db,'SELECT plan FROM plan_cache WHERE user_id=? AND cache_key=? AND created_at>?',userId,cacheKey,new Date(clock().getTime()-PLAN_CACHE_DAYS*864e5).toISOString());const cached=saved?AssistantPlanSchema.safeParse(JSON.parse(saved.plan)):null;if(cached?.success&&cached.data.status==='edit'){console.info(JSON.stringify({event:'plan_cache_hit',user:userId.slice(0,8)}));return {plan:forClient(cached.data)};}}
   return metered(userId,input.requestId,createHash('sha256').update(JSON.stringify({instruction:input.instruction,context,history:input.history,referenceImage:input.referenceImage,pageScreenshot:input.pageScreenshot})).digest('hex'),async()=>{
-   const history=input.history?ConversationHistorySchema.parse(JSON.parse(JSON.stringify(input.history,(_key,value)=>typeof value==='string'?cleanText(value,1600):value))):undefined;
+   const history=input.history?ConversationHistorySchema.parse(JSON.parse(JSON.stringify(input.history,(_key,value)=>typeof value==='string'?cleanText(value,INSTRUCTION_LIMIT):value))):undefined;
    let plan:AssistantPlan|undefined,feedback:string|undefined,chatted=false;
    // Conversation goes to the cheap chat model first; if it says the message is really an edit, the full path below runs.
    if(!input.referenceImage&&provider.chat&&chatOnly(input.instruction)){
