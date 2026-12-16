@@ -21,7 +21,7 @@ const script=(clearOnApp:boolean)=>`const feedback=wandel.el('feedback'),appTabs
  ${clearOnApp?"wandel.onAppClick('.Metric-sc-31',el=>{if(!wandel.root.contains(el)){wandel.state.set('metric','');for(const t of mine)look(t,false);}});":''}`;
 // Written as the AI would: click each tab, then exactly one looks selected and its feedback shows.
 const checks=`const tabs=[...document.querySelectorAll('.lp-tab,.Metric-sc-31')];
- const on=t=>t.style.borderBottom.includes('123, 41, 255');
+ const on=t=>getComputedStyle(t).borderBottomColor.includes('123, 41, 255')&&t.style.borderBottom.includes('123, 41, 255');
  for(const first of tabs)for(const tab of tabs){await check.click(first);await check.click(tab);const lit=tabs.filter(on);check.expect(lit.length===1&&lit[0]===tab,'After clicking '+check.text(tab)+', '+lit.length+' tabs look selected.');}
  await check.click(document.querySelector('[data-metric=coverage]'));check.expect(check.text(check.el('feedback'))==='Coverage feedback','Coverage shows the wrong feedback.');`;
 async function start(){session=new Session(document.querySelector<HTMLElement>('[data-site-root]')!,new Repository(new BrowserStorage()),new URL('https://app.test/groups/1/feedback'),{assistantEnabled:true});await session.init();await session.dispatch({type:'edit'});return session;}

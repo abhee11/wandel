@@ -132,7 +132,9 @@ export async function runChecks(js:string,hooks:CheckHooks,timeout=30000):Promis
  };
  let done:Promise<unknown>=Promise.resolve();
  try{
-  box.run(`__done((async()=>{\n${js}\n})());`,{document:box.wrap(doc),check,__done:(promise:unknown)=>{done=promise as Promise<unknown>;},console:{log(){},warn(){},error(){}}});
+  box.run(`__done((async()=>{\n${js}\n})());`,{document:box.wrap(doc),check,__done:(promise:unknown)=>{done=promise as Promise<unknown>;},console:{log(){},warn(){},error(){}},
+   getComputedStyle:(el:unknown)=>{const node=box.unwrap(el);if(!(node instanceof Element))throw new TypeError('getComputedStyle needs an element.');const css=view.getComputedStyle(node);return new Proxy({},{get:(_,key)=>typeof key==='string'?(key==='getPropertyValue'?(name:unknown)=>css.getPropertyValue(String(name)):(css as unknown as Record<string,unknown>)[key]):undefined});},
+   setTimeout:(fn:unknown,ms:unknown)=>box.setTimer('timeout',fn,ms),clearTimeout:box.clearTimer});
   let timer:ReturnType<typeof setTimeout>|undefined;
   await Promise.race([Promise.resolve(done),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('The checks took longer than 30 seconds; check fewer combinations.')),timeout);})]).finally(()=>clearTimeout(timer));
  }catch(error){problems.push(`The check script failed: ${error instanceof Error?error.message:String(error)}`.slice(0,300));}

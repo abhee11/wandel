@@ -80,7 +80,7 @@ When you add to a group the app owns (tabs, filters, a menu, steps), the app's c
 
 # Checks
 checks: the body of an async function that tries your component the way a person would, with real clicks through the app's own code, and states what must then be true. Wandel runs it right after placing your component, and sends any failures back to you to fix.
-Available: document; check.el(name) for a named app element; await check.click(element); check.shown(element); check.text(element) (its text, whitespace collapsed); check.expect(condition, "what's wrong, in plain words, when false"); await check.wait(ms).
+Available: document, getComputedStyle, setTimeout; check.el(name) for a named app element; await check.click(element); check.shown(element); check.text(element) (its text, whitespace collapsed); check.expect(condition, "what's wrong, in plain words, when false"); await check.wait(ms).
 Cover what the user will do: every control you added, and the combinations that could go wrong (for a group: each item after each other item, the app's included). Keep it under 40 clicks. Find elements fresh after each click. Never click anything that would leave the page, submit or change real data.
 
 # When you're fixing
