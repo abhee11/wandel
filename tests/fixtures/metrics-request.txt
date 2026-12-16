@@ -1,0 +1,26 @@
+Add 3 more metrics similar to talk time for the following
+
+Lesson plan coverage
+Lesson plan fidelity
+Lesson plan on time
+
+Here is the scores and feedback that should be displayed for each
+
+{
+  "coverage": {
+    "score": 55,
+    "feedback": "You moved from stretching and earlier blend vocabulary into dictation and new phonics work. Students recalled words such as “smoke,” “snake,” and “stairs.” The new work included recognizing and producing sp, sk, and sc. Students then blended and repeated words from all three groups. Break, reading and writing, classwork, homework, and the closing activity were not in this recording. Consider making each transition explicit so students hear whether they are recalling words, practicing sounds, or blending new vocabulary.\n\n**In this recording**\n- **Warm Up.** Stretching prepared students to begin, and students completed dictation.\n- **Review.** Students recalled earlier consonant blends and played a blend-recognition game.\n- **Introduce consonant blends.** You introduced the new sound groups.\n- **Introduce consonant blend sounds.** Students repeated “Sp, sp, sp” and “Sk, sk, sk” and supplied example words.\n- **Introduce sp phonics words.** Students practiced words including “spoon” and “spot.”\n- **Introduce sk&sc phonics words.** Students practiced words including “skirt,” “sky,” “skin,” “scarf,” and “scale.”\n\n**Not in this recording**\n- **Break.**\n- **YLE Starters- Reading&Writing Part 2.**\n- **Classwork.**\n- **Homework.**\n- **Review target consonant blends and Card Match.**"
+  },
+  "fidelity": {
+    "score": 67,
+    "feedback": "You retained dictation and explicit instruction in the target blends and vocabulary. Stretching responded to students’ readiness, with the prompt “Are you tired?” The review concentrated on earlier blends rather than also practicing why questions. Sound-production practice used repetition and word elicitation instead of the planned partner routine and musical-chairs task. The vocabulary work retained listening, repeating, and blending, including “sp-oon, spoon.” Consider retaining a brief why-question exchange and a structured sound-production task when adapting the review and blend practice.\n\n**Not close**\n- **Review.** Earlier blends were reviewed, but why-question practice did not occur; the game instead asked students to identify “sm,” “sn,” “st,” and “sw,” without an explained reason for the change.\n- **Introduce consonant blend sounds.** Students repeated sounds and offered example words, but the planned partner production routine and musical-chairs task were replaced without an explained student need or time problem.\n\n**Close**\n- **Warm Up.** You used a readiness adjustment through stretching and carried out the planned dictation: “You're going to take a board” and “you just need to write it.”\n- **Introduce consonant blends.** You modeled the target sounds and distinguished the sound groups, including “these two are going to sound the same.”\n- **Introduce sp phonics words.** Students listened, repeated, and blended target vocabulary: “sp-oon, spoon” and “sp-ot, spot.”\n- **Introduce sk&sc phonics words.** Students practiced the target words through modeling, repetition, blending, and picture identification; you added a picture after students did not know what a scale was."
+  },
+  "on_time": {
+    "score": 39,
+    "feedback": "You returned to warm-up and review work before introducing the new blends. Warm-up work stayed within the timing leeway, as did review. The initial blend introduction was shorter than its allocation. Dedicated sound-production practice and sp vocabulary instruction were also shorter than their allocations. The sk and sc vocabulary work had no separate numeric allocation, while the later costume and sound conversation was outside the planned activities. Consider setting a clear endpoint for the opening work while protecting the allocated time for sound production and sp vocabulary.\n\n**Under**\n- **Introduce consonant blends** — 1 min, planned 5.\n- **Introduce consonant blend sounds** — 1 min, planned 10.\n- **Introduce sp phonics words** — 4 min, planned 20.\n\n**On time**\n- **Warm Up** — 8 min, planned 5.\n- **Review** — 6 min, planned 5.\n\n**Not in the plan**\n- **Introduce sk&sc phonics words: time without a separate allocation** — 10 min. This activity was planned but had no separate numeric minutes, so it is excluded from the timing comparison.\n- **Costume and sound conversation** — 2 min. Conversation moved to a snake, a Spider-Man costume, “phoo,” and reminders about screaming."
+  }
+}
+
+
+
+ask questions before proceeding

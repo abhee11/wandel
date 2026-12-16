@@ -5,7 +5,9 @@
 // HTML (words blanked when they came from a user's account), moving between pages loads the next capture, and the
 // panel's outer loop (scope changes, next steps, kept requests) is reproduced by the small headless panel below.
 // REPLAY_CASE picks a case; every reply is checked for dead ends the user should never see.
-import {it,expect} from 'vitest';
+import {it,expect,vi} from 'vitest';
+// The page is simulated in jsdom, which Anthropic's client takes for a browser; the server calling it is plain Node.
+vi.mock('@anthropic-ai/sdk',async original=>{const sdk:any=await original();class Node extends sdk.default{constructor(options:any){super({...options,dangerouslyAllowBrowser:true});}}return {...sdk,default:Node};});
 import {readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {database} from '../platform/server/db';
 import {createPlatform} from '../platform/server/app';
@@ -34,7 +36,9 @@ type Case={pages:Record<string,string>;start:string;
  /** Seeds the team's App knowledge first: a component taken from a page (blanked, as the panel would save it). */
  knowledge?:{fromPage:string;component:string;name:string};script:Step[];answer:(question:string)=>string;check:(page:{url:string;root:HTMLElement;session:Session})=>void|Promise<void>;
  /** Clicking an element whose text matches takes the app to that page, as the app's own switcher would. */
- links?:{text:RegExp;url:string}[]};
+ links?:{text:RegExp;url:string}[];
+ /** The app's own code on a page, wired when the page loads, before Wandel starts. */
+ setup?:(root:HTMLElement)=>void};
 /** Words the user must never see: fixed dead ends from before 0.4.8. */
 const deadEnds=[/Open it from Your flow/i,/Existing application/i,/Active tab changed/i,/couldn’t confirm you’re signed in/i,/Sign in first to continue/i,/pick one of them/i,/open that screen first/i];
 
@@ -96,6 +100,40 @@ const cases:Record<string,()=>Case>={
    const speakers=turns.map(turn=>turn.querySelector('.Speaker-sc-45')!.textContent!.trim());report.push('speakers after save: '+speakers.join(','));
    expect(speakers).toEqual(['Educator','Educator','Educator','Educator','Participant','Educator','Educator','Participant','Educator','Educator']);
   }}),
+ // Beta report (2026-12-16): three metric tabs like Talk Time, each with its own score and feedback, from a pasted JSON. Page made up from the screenshot.
+ 'feedback-metrics':()=>{
+  const feedback:Record<string,string>={engagement:'You drew contributions from multiple students, but sustained attention and productive participation were uneven across vocabulary practice, reading, and discussion. Consider assigning alternating reader and listener roles for each paragraph.',talk:'You spoke for 78% of the lesson. Students’ turns were short; consider pausing after questions so more students answer.'};
+  return {pages:{'https://replay.test/groups/1/feedback':'tests/fixtures/made-up-my-feedback-metrics.html'},start:'https://replay.test/groups/1/feedback',
+  // As M2's React code: clicks are handled at the root and only reach the tabs the app rendered itself; a copy has no handler of its own.
+  setup:root=>{const tabs=new Map([...root.querySelectorAll<HTMLElement>('.Metric-sc-31')].map(tab=>[tab,tab.dataset.metric!]));
+   root.addEventListener('click',event=>{const tab=(event.target as HTMLElement).closest<HTMLElement>('.Metric-sc-31');const metric=tab&&tabs.get(tab);if(!metric)return;
+    for(const [el] of tabs)el.style.borderBottom='4px solid '+(el===tab?'rgb(123, 41, 255)':'transparent');root.querySelector('.FeedbackText-sc-40')!.textContent=feedback[metric];});},
+  script:[{user:readFileSync('tests/fixtures/metrics-request.txt','utf8')}],
+  answer:()=>'Yes, add all three as I described: each shows its score as a percentage like Talk Time, and selecting it highlights it like the other tabs and shows its feedback.',
+  check:async({root,session})=>{
+   await session.dispatch({type:'interact'});await settle();
+   const text=(n:Element)=>(n.textContent||'').replace(/\s+/g,' ').trim();
+   const smallest=(test:(n:HTMLElement)=>boolean)=>[...root.querySelectorAll<HTMLElement>('*')].filter(n=>shown(n)&&test(n)).sort((a,b)=>a.querySelectorAll('*').length-b.querySelectorAll('*').length)[0];
+   const metrics=[{key:'coverage',label:/coverage/i,score:'55',marker:'stretching and earlier blend vocabulary'},{key:'fidelity',label:/fidelity/i,score:'67',marker:'retained dictation and explicit instruction'},{key:'on time',label:/on[ -]?time/i,score:'39',marker:'returned to warm-up and review'},
+    {key:'engagement',label:/^ENGAGEMENT/,score:'Developing',marker:'drew contributions from multiple students'},{key:'talk time',label:/talk time/i,score:'78.0%',marker:'spoke for 78% of the lesson'}];
+   const tabOf=(m:typeof metrics[number])=>smallest(n=>m.label.test(text(n).replace(/^.*?(ENGAGEMENT|TALK TIME|LESSON PLAN|COVERAGE|FIDELITY|ON TIME)/i,'$1'))&&text(n).includes(m.score)&&text(n).length<160);
+   const tabs=metrics.map(tabOf);report.push('tabs: '+metrics.map((m,i)=>m.key+'='+(tabs[i]?JSON.stringify(text(tabs[i]!).slice(0,50)):'missing')).join(' | '));
+   const problems:string[]=[];metrics.forEach((m,i)=>{if(!tabs[i])problems.push(m.key+' tab with its score is missing');});
+   // Looks selected: an underline, inset shadow or bar like the app's own, or marked selected.
+   const looksSelected=(tab:HTMLElement)=>{const lit=(el:HTMLElement)=>{const css=getComputedStyle(el),color=css.borderBottomColor||'',width=parseFloat(css.borderBottomWidth||'0');
+     return (width>0&&css.borderBottomStyle!=='none'&&!/transparent|rgba\(0, 0, 0, 0\)/.test(color)&&!/230, 230, 235/.test(color))||/inset/.test(css.boxShadow||'')||/underline/.test(css.textDecorationLine||css.textDecoration||'');};
+    return lit(tab)||tab.getAttribute('aria-selected')==='true'||[...tab.querySelectorAll<HTMLElement>('*')].some(n=>shown(n)&&(lit(n)||(/^[1-6]px$/.test(n.style.height)&&!!n.style.backgroundColor&&!/transparent/.test(n.style.backgroundColor))));};
+   const feedbackShown=(marker:string)=>!!smallest(n=>text(n).includes(marker));
+   if(!problems.length)for(const i of [0,1,2,3,0,4,2]){
+    const m=metrics[i];tabs[i]!.click();await settle();
+    const selected=metrics.filter((_,j)=>looksSelected(tabs[j]!)).map(x=>x.key),showing=metrics.filter(x=>feedbackShown(x.marker)).map(x=>x.key);
+    report.push(`clicked ${m.key}: selected [${selected.join(', ')}], feedback shown [${showing.join(', ')}]`);
+    if(selected.join()!==m.key)problems.push(`after clicking ${m.key}, selected looks like [${selected.join(', ')}]`);
+    if(showing.join()!==m.key)problems.push(`after clicking ${m.key}, feedback shown is [${showing.join(', ')}]`);
+   }
+   report.push('problems: '+(problems.length?problems.join('; '):'none'));
+   expect(problems).toEqual([]);
+  }};},
  // Beta report (2026-12-09), chat 2: a summary above each clip's rubric bars, editable in place with the app's own Edit. Page made up from the screenshot.
  'rubric-summary':()=>rubricCase(false),
  'rubric-summary-retry':()=>rubricCase(true),
@@ -126,9 +164,11 @@ const cases:Record<string,()=>Case>={
 it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dead ends and reaches the goal',async()=>{
  const spec=cases[process.env.REPLAY_CASE!]();for(const file of Object.values(spec.pages))if(!existsSync(file))throw new Error('Missing page capture: '+file);
  const env=Object.fromEntries(readFileSync('.env','utf8').split(/\r?\n/).flatMap(l=>{const m=l.match(/^([A-Z_]+)=(.*)$/);return m?[[m[1],m[2].trim().replace(/^['"]|['"]$/g,'')]]:[];}));
- const provider=new OpenAIAssistant(env.OPENAI_API_KEY,env.OPENAI_MODEL),db=database(':memory:');
+ const provider=new OpenAIAssistant(env.OPENAI_API_KEY,env.OPENAI_MODEL,undefined,{anthropic:env.ANTHROPIC_API_KEY,xai:env.XAI_API_KEY}),db=database(':memory:');
+ // REPLAY_MODEL runs the case on another model, as if picked in the panel.
+ const pick=process.env.REPLAY_MODEL;
  const config=configuration({WANDEL_AUTH_MODE:'legacy'},'verification-only-test-pepper-32-characters');
- const app=createPlatform({db,config,ai:new MockAIProvider(),mail:{reset:async()=>{}},assistant:{transcribe:bytes=>provider.transcribe(bytes),plan:input=>provider.plan(input)}});
+ const app=createPlatform({db,config,ai:new MockAIProvider(),mail:{reset:async()=>{}},assistant:{transcribe:bytes=>provider.transcribe(bytes),plan:input=>provider.plan(pick?{...input,model:pick}:input).catch(error=>{console.error('PLAN_ERROR',error instanceof Error?error.stack:String(error));throw error;})}});
  const cookie=(await app.handle(new Request(config.origin+'/api/auth/signup',{method:'POST',headers:{Origin:config.origin,'Content-Type':'application/json'},body:JSON.stringify({email:'replay@example.test',password:'synthetic-test-password-123'})}))).headers.get('set-cookie')!.split(';')[0];
  const trace:unknown[]=[];const log=(x:unknown)=>{trace.push(x);writeFileSync(process.env.TRACE_OUT||'/dev/null',JSON.stringify(trace,null,2));};
  // The browser around the panel: extension storage, the account token, and the API reaching the in-process server.
@@ -148,6 +188,7 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
   remember:async c=>{live=c;},clear:async()=>{live=null;},go:async(to,c)=>{live=c;moving=load(to);}};
  const load=async(to:string)=>{generation++;session?.destroy();url=to;history.replaceState(null,'',to);localStorage.setItem('replay:url',to);
   document.body.innerHTML=readFileSync(spec.pages[to],'utf8').replace(/^<!--.*?-->\n/,'');
+  spec.setup?.(document.querySelector<HTMLElement>('[data-site-root]')!);
   session=new Session(document.querySelector<HTMLElement>('[data-site-root]')!,repository,new URL(to),{assistantEnabled:true,liveNavigation:nav});
   await session.init();await session.dispatch({type:'edit'});log({loaded:to,state:session.snapshot().stateId,paused:!!nav.paused});await panelSees();};
  document.addEventListener('click',event=>{const hit=(spec.links||[]).find(link=>link.text.test((event.target as HTMLElement)?.textContent||''));if(hit&&hit.url!==url){moving=load(hit.url);}},true);
