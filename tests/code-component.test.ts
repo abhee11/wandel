@@ -64,3 +64,10 @@ it('a script that fails reports why instead of half-building',()=>{
  w=addOperation(w,w.entry,{...component(),js:'wandel.el("feedback").textContent="x";fetch("https://evil.test");'} as Operation);
  const errors=r.reconcile(w,w.entry);expect(errors.join()).toMatch(/script failed/);expect(document.querySelector('[data-dx-code]')).toBeNull();expect(shown()).not.toBe('x');
 });
+
+it('an export keeps a component’s code exactly as written',async()=>{
+ const {implementationSpec}=await import('../extension/implementation/brief');
+ let w=createWorkflow(new URL('https://replay.test/groups/1/feedback'));const op=component() as Extract<Operation,{kind:'code'}>;w=addOperation(w,w.entry,{...op,js:'// first line\n'+op.js});
+ const exported=implementationSpec(w).screens[0] as any,change=JSON.stringify(exported);
+ expect(change).toContain(JSON.stringify('// first line\n'+op.js).slice(1,-1));
+});

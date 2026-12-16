@@ -14,6 +14,9 @@ function operation(op:Operation):unknown{
  if(op.kind==='mirror')return {kind:'mirror',target:anchor,source:target(op.source),implementationGap:'Prototype mirrors an existing host action. Find and reuse the corresponding source-code behavior; do not reproduce DOM click forwarding.'};
  if(op.kind==='image')return {kind:'image',target:anchor,fit:op.fit,source:op.src.startsWith('data:')?'[uploaded image: see prototype]':referenceURL(op.src)};
  if(op.kind==='trigger')return {kind:'trigger',target:anchor,source:op.source};
+ // A component the AI wrote: its code is the specification, so it travels whole.
+ if(op.kind==='code')return {kind:'code',target:anchor,title:text(op.title),position:op.position,elements:op.refs,html:op.html,css:op.css,js:op.js,
+  implementationGap:'Prototype component written against the live page with Wandel’s toolkit (wandel.el, wandel.state, wandel.onAppClick). Rebuild it as a real component of the app with the app’s own state and events; keep its markup, styles and behaviour.'};
  return {...op,target:anchor};
 }
 export function implementationSpec(input:Workflow){
@@ -23,7 +26,8 @@ export function implementationSpec(input:Workflow){
   screens:w.states.map(state=>({id:state.id,name:text(state.title),parent:state.parent,route:state.liveURL?referenceURL(state.liveURL):null,presentation:state.presentation||state.view,referenceImage:state.screen?`screens/${state.id}.png`:null,design:state.design,changes:state.operations.map(operation)})),
   connections:w.edges.map(edge=>({id:edge.id,from:edge.from,control:edge.source,to:edge.to,event:edge.event||'click',conditions:edge.conditions?.map(c=>({...c,target:target(c.target),value:c.value?text(c.value):undefined}))||[],otherwise:edge.otherwise||null,effects:edge.effects?.map(e=>({...e,value:typeof e.value==='string'?text(e.value):e.value}))||[]})),
   gaps:['DOM references identify UI, not repository file paths. Inspect the repository to map them to components.','Original production source, backend APIs, authorization rules and schemas are not captured by this prototype.','Copied controls preserve appearance; production handlers and application logic are not copied.','Captured screens are visual references; live navigation still depends on the real app and user access.']};
- return JSON.parse(JSON.stringify(spec,(_key,value)=>typeof value==='string'?text(value):value)) as typeof spec;
+ // Component code is kept exactly as written: cleaning would join its lines and cut it short.
+ return JSON.parse(JSON.stringify(spec,function(this:Record<string,unknown>,key,value){return typeof value==='string'?(this?.kind==='code'&&(key==='html'||key==='css'||key==='js')?value:text(value)):value;})) as typeof spec;
 }
 const changeTitle=(op:Operation)=>op.kind==='insert'?`Add “${text(op.node.text||op.node.kind)}” ${op.position} ${target(op.target).label||target(op.target).tag}`:op.kind==='text'?`Change text of ${target(op.target).label||target(op.target).tag} to “${text(op.text)}”`:op.kind==='remove'?`Hide ${target(op.target).label||target(op.target).tag}`:`${op.kind} on ${'target' in op?target(op.target).label||target(op.target).tag:'the page'}`;
 /** The part of the brief that makes implementation a copy: real values, real markup, real placement. */
