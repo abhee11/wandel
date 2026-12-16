@@ -82,6 +82,10 @@ export const OperationSchema = z.discriminatedUnion('kind', [
    /** With group: target is one example row and path the spot inside it, so the same spot is found in each ticked row. */
    path:z.array(z.number().int().min(0).max(500)).max(30).optional()}).strict()).min(1).max(40)}).strict(),
   // A checkbox on every row like the target, for prototypes that act on the rows someone ticks. `when` shows the checkboxes only while a prototype value holds.
+  // A component the AI wrote as code: markup placed at the target, page styles, and a script run in Wandel's sandbox. refs are the app elements its script asks for by name.
+  // Elements are found again by a CSS path (anchor, refs), which survives their text changing; target is the usual locator, kept as a fallback.
+  z.object({id,kind:z.literal('code'),title:z.string().max(120),target:LocatorSchema,anchor:z.string().max(600),position:z.enum(['before','after','inside','prepend']),html:z.string().max(40000),css:z.string().max(20000),js:z.string().max(60000),
+   refs:z.record(z.string().regex(/^[a-zA-Z][\w-]{0,40}$/),z.string().max(600)).refine(refs=>Object.keys(refs).length<=40,'At most 40 named elements.')}).strict(),
   z.object({id,kind:z.literal('select'),target:LocatorSchema,group:z.string().regex(/^[\w-]{1,60}$/),when:z.object({key:z.string().min(1).max(80),is:z.string().max(200).optional(),present:z.boolean()}).strict().optional()}).strict()
 ]);
 export type Operation = z.infer<typeof OperationSchema>;

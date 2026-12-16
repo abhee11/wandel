@@ -19,6 +19,8 @@ import type { Workflow, Operation, Locator } from '../shared/model';
 import { renderLineage, lineage } from '../prototype/engine';
 import { editableText } from './text';
 import { resolve,atStructure } from './locator';
+import {runCode,type RunningCode} from './codeComponent';
+import {atSelector} from './selectorPath';
 import {expectHidden,deferOwned,clearExpectations,expectation} from './visibility';
 const buttonStyle='display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid #b9c5f8;border-radius:8px;background:#edf0ff;color:#3446b3;font:600 13px/1.4 system-ui,sans-serif;padding:9px 14px;margin:4px;cursor:pointer;max-width:100%;white-space:normal;';
 const panelStyle='display:block;box-sizing:border-box;min-width:0;border:1px solid #d5dcf5;border-radius:12px;padding:20px;margin:12px 0;background:#fff;color:#202638;font:14px/1.5 system-ui,sans-serif;box-shadow:0 3px 14px #283d7610;';
@@ -26,6 +28,11 @@ export class Renderer {
   owned=new Map<string,HTMLElement>();
   applied=new Map<string,{node?:HTMLElement;target:HTMLElement;insertionStyles?:InsertionStyle[];icon?:{svg:SVGSVGElement;before:Node[];after:Node[];viewBox:string|null};placement?:{parent:Node;next:Node|null};orders?:{node:HTMLElement;before:string;priority:string;after:string}[];theme?:ThemeStyle[];before?:string;after?:string;textNode?:Text;attribute?:string;attributes?:{key:string;before:string|null;after:string|null}[];styles?:{node?:HTMLElement;key:string;before:string;priority:string;after:string}[]}>();
   private widgetCleanup=new Map<string,()=>void>();
+  /** Running code components, with the app elements each was started against (a redraw that replaces one restarts it). */
+  private code=new Map<string,{run:RunningCode;refs:(HTMLElement|null)[]}>();
+  private seenData:Record<string,string>={};
+  /** Errors code components hit after they started (in handlers and timers), and what they logged. */
+  codeReport(){return [...this.code].map(([id,{run}])=>({id,errors:[...run.errors],logs:[...run.logs]}));}
   private views=new Set<string>();
   private templates=new Map<Text,string>();
   private bindings=new Map<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement,string>();
@@ -43,6 +50,8 @@ export class Renderer {
     for(const [input,key] of this.bindings){const value=Object.hasOwn(data,key)?data[key]:'';if(input instanceof HTMLInputElement&&['checkbox','radio'].includes(input.type))input.checked=value==='true';else if(input.value!==value)input.value=value;}
     syncBlocks([...this.owned.values()].filter(node=>node.isConnected&&node.dataset.dxBlock==='true'),data);
     this.behaviors.syncFollowing(data);
+    const changed=[...new Set([...Object.keys(data),...Object.keys(this.seenData)])].filter(key=>data[key]!==this.seenData[key]);this.seenData={...data};
+    if(changed.length)for(const {run} of this.code.values())run.changed(changed);
   }
   /** Connects a block's fields to prototype data and fills in its starting values. */
   private bindBlock(host:HTMLElement,block:NonNullable<Extract<Operation,{kind:'insert'}>['node']['block']>){
@@ -125,7 +134,7 @@ export class Renderer {
   private wireValues(){this.behaviors.data=()=>this.data;this.behaviors.onSet=(key,value)=>{this.data[key]=value;this.updateData(this.data);this.onDataSet?.();};}
   reset() {
     this.behaviors.reset();clearExpectations();
-    for(const cleanup of this.widgetCleanup.values())cleanup();this.widgetCleanup.clear();
+    for(const cleanup of this.widgetCleanup.values())cleanup();this.widgetCleanup.clear();this.code.clear();
     for(const record of [...this.applied.values()].reverse()) {
       if(record.insertionStyles)restoreInsertionStyles(record.insertionStyles);
       const icon=record.icon;if(icon&&icon.after.every((node,index)=>icon.svg.childNodes[index]===node)&&icon.svg.childNodes.length===icon.after.length){icon.svg.replaceChildren(...icon.before);if(icon.viewBox===null)icon.svg.removeAttribute('viewBox');else icon.svg.setAttribute('viewBox',icon.viewBox);}
@@ -215,6 +224,8 @@ export class Renderer {
       const placeholder=this.owned.get(`view:${state.id}`)?.querySelector<HTMLElement>('[data-dx-badge]');if(placeholder)placeholder.hidden=state.operations.length>0;
       for(const op of state.operations) {
         const existing=this.applied.get(op.id);
+        // A code component keeps running while its place and the app elements it was given are still on the page; otherwise it starts again.
+        if(op.kind==='code'){const live=this.code.get(op.id);if(live&&live.run.host.isConnected&&existing?.target.isConnected&&live.refs.every(el=>!el||el.isConnected))continue;this.widgetCleanup.get(op.id)?.();this.widgetCleanup.delete(op.id);this.code.delete(op.id);}
         if(existing?.target.isConnected&&existing.theme)continue;
         if(existing?.target.isConnected&&(existing.attribute||existing.placement||existing.orders||existing.icon))continue;
         if(existing?.target.isConnected&&(existing.styles||op.kind==='mirror'||op.kind==='trigger'))continue;
@@ -230,7 +241,7 @@ export class Renderer {
         if(existing?.node) { existing.node.remove(); if(op.kind==='insert'){this.owned.delete(op.node.id);this.owned.delete('wrap:'+op.id);} }
         this.applied.delete(op.id);
         if(op.kind==='choice')this.behaviors.choiceTitle(op.group,op.labels.map(label=>resolve(label,this.root,this.owned)||atStructure(label,this.root)).filter((el):el is HTMLElement=>!!el&&!el.closest('[role=listbox],[role=menu],[role=option],[role=menuitemradio]')&&[op.originalText,op.text].some(text=>(el.textContent||'').includes(text))));
-        const bound=nativeTargets.get(op.target),base=bound?.isConnected?bound:resolve(op.target,this.root,this.owned),target=base&&op.kind==='behavior'&&op.targetPath?atRowPath(base,op.targetPath)||null:base;
+        const bound=nativeTargets.get(op.target),base=(op.kind==='code'?atSelector(op.anchor,this.root):null)||(bound?.isConnected?bound:resolve(op.target,this.root,this.owned)),target=base&&op.kind==='behavior'&&op.targetPath?atRowPath(base,op.targetPath)||null:base;
         if(!target&&(popupClosed(op.target)||!!op.target.owned&&deferred.has(op.target.owned))){if(op.kind==='insert'){deferred.add(op.node.id);deferOwned(op.node.id);for(const part of op.node.copy||[]){deferred.add(part.id);deferOwned(part.id);}}continue;}
         // A behavior that shows or hides content in a closed menu or unopened screen waits with that content; it is not missing.
         if(op.kind==='behavior'&&op.effects.some(effect=>!resolve(effect.target,this.root,this.owned)&&(popupClosed(effect.target)||!!effect.target.owned&&deferred.has(effect.target.owned))))continue;
@@ -302,6 +313,12 @@ export class Renderer {
         this.peerOf={from:target,to:peer};try{this.apply({...op,id,every:undefined} as Operation,peer,boundAnchor,bindings);}catch{/* one unusual item does not stop the rest */}finally{this.peerOf=null;}});
     }
     if(op.kind==='theme'){this.applied.set(op.id,{target,theme:applyTheme(target,op.theme)});return;}
+    if(op.kind==='code'){
+      const found=new Map<string,HTMLElement|null>();const element=(name:string)=>{if(!found.has(name)){const path=op.refs[name];found.set(name,path?atSelector(path,this.root):null);}return found.get(name)!;};
+      for(const name of Object.keys(op.refs))element(name);
+      const run=runCode({id:op.id,position:op.position,html:op.html,css:op.css,js:op.js},target,{element,data:()=>this.data,setData:(key,value)=>this.behaviors.onSet?.(key,value)});
+      this.applied.set(op.id,{node:run.host,target});this.widgetCleanup.set(op.id,run.dispose);this.code.set(op.id,{run,refs:[...found.values()]});return;
+    }
     if(op.kind==='reorder'){
       const anchor=boundAnchor?.isConnected?boundAnchor:resolve(op.anchor,this.root,this.owned);if(!anchor||anchor===target||target.contains(anchor))throw new Error('Choose a distinct destination outside the moved element.');
       if(op.position==='inside'&&anchor.matches('button,a,input,textarea,select,img,br,hr'))throw new Error('Choose a container as the destination.');
