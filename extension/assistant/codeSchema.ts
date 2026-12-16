@@ -64,8 +64,9 @@ Available:
 - document: to find and change the page (querySelector, createElement, classList, style, textContent, addEventListener and so on).
 - wandel.root: the element that holds your markup. Query your own elements from it.
 - wandel.el(name): the app element named in refs, or null if the app no longer shows it.
-- wandel.state.get(key), wandel.state.set(key, value), wandel.state.on(key, fn): string values kept with the prototype through reloads and shared with the prototype's other parts. Keep any choice the user makes (the selected tab, an open panel) here, and draw your initial state from it, because the script may run again.
+- wandel.state.get(key), wandel.state.set(key, value), wandel.state.on(key, fn): string values (name them with letters, digits and _) kept with the prototype through reloads and shared with the prototype's other parts. Keep any choice the user makes (the selected tab, an open panel) here, and draw your initial state from it, because the script may run again.
 - wandel.onAppClick(selectorOrElement, fn): fn(element, event) runs just after the app has handled a click on one of its own elements matching it. Use it to react when the user picks one of the app's own controls.
+- wandel.takeOverClick(selectorOrElement, fn): fn(element, event) runs instead of the app's own handling of a click on its elements matching it; the app never sees that click. Use it when the request changes what an app control does (its Edit should edit your text in place instead of opening the app's dialog). Clicks on your own elements are never taken over.
 - setTimeout, setInterval, requestAnimationFrame, getComputedStyle, console.log.
 Not available: network of any kind (fetch, XMLHttpRequest, WebSocket, loading URLs), window, location, history, storage, cookies, clicking or dispatching events on the app's elements, eval or new Function. Code that tries them stops with an error.
 The app's own elements: you may change their text, styles, classes and attributes, and hide them (el.style.display="none", or el.remove(), which hides). Never move them or put them inside your markup; build your own instead. Wandel puts all of this back on undo. The app also redraws its parts on its own, so read them fresh when you need them.
@@ -74,7 +75,8 @@ The app's own elements: you may change their text, styles, classes and attribute
 When you add to a group the app owns (tabs, filters, a menu, steps), the app's code doesn't know your items exist. Your script must make the whole group behave as one:
 - Clicking one of your items selects it and shows its content. Make every one of the app's items in the group look unselected (copy the app's exact selected and unselected looks from the page: compare a selected item with one that isn't), and show your content in the app's content area or yours.
 - When the user then clicks one of the app's items (wandel.onAppClick), unselect yours and put back what you changed, so the app's own selection and content show again.
-- Exactly one item looks selected at any moment, and the content shown always belongs to it.
+- Exactly one item looks selected at any moment, and only the content that belongs to it shows. If you show your content in your own element, hide the app's content area while it shows and bring it back when an app item is picked; never leave two pieces of content showing.
+- Your checks prove both after every click: which items look selected, and which content is visible (yours and the app's).
 
 # Checks
 checks: the body of an async function that tries your component the way a person would, with real clicks through the app's own code, and states what must then be true. Wandel runs it right after placing your component, and sends any failures back to you to fix.

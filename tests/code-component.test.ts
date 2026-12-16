@@ -71,3 +71,10 @@ it('an export keeps a component’s code exactly as written',async()=>{
  const exported=implementationSpec(w).screens[0] as any,change=JSON.stringify(exported);
  expect(change).toContain(JSON.stringify('// first line\n'+op.js).slice(1,-1));
 });
+
+it('takeOverClick runs instead of the app’s own handling, and the app gets its clicks back on undo',async()=>{
+ const r=new Renderer(root,()=>{});let w=createWorkflow(new URL('https://replay.test/groups/1/feedback'));
+ w=addOperation(w,w.entry,{...component(),html:'',css:'',js:`wandel.takeOverClick('[data-metric=talk]',()=>{wandel.el('feedback').textContent='Taken over';});`} as Operation);
+ r.reconcile(w,w.entry);document.querySelector<HTMLElement>('[data-metric=talk]')!.click();await tick();expect(shown()).toBe('Taken over');
+ r.reset();document.querySelector<HTMLElement>('[data-metric=talk]')!.click();await tick();expect(shown()).toBe(texts.talk);
+});
