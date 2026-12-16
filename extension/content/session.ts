@@ -47,6 +47,7 @@ import { PageEditor } from './pageEditor';
 import { editableText } from './text';
 import { textAlignment } from './textAlignment';
 import { Renderer } from './renderer';
+import {pageForAI,componentOperation,componentsOn,withComponent,runChecks} from './codeMode';
 import { describe, resolve, stableLocator } from './locator';
 export class Session {
   private destroyed=false;
@@ -77,6 +78,8 @@ export class Session {
   private selectionOutline=document.createElement('div');
   private selectionElement:HTMLElement|null=null;
   private selectionFrame:number|undefined;
+  /** The elements of the page last shown to the AI in code mode, by the data-w number it saw. */
+  private codeRefs=new Map<string,HTMLElement>();
   private assistantCheckpoint:{token:string;before:Workflow;stateId:string;dirty:boolean;past:History['past'];future:History['future'];after:string}|null=null;
   history=new History(); visits:string[]=[]; unresolved:string[]=[]; library:SavedRecord[]=[];
   private loadedRecord:SavedRecord|null=null;
@@ -675,6 +678,38 @@ export class Session {
 
     if(c.type==='checkpointDraft'){await this.checkpoint();if(c.navigating){clearTimeout(this.draftTimer);this.navigating=true;}return this.snapshot();}
     if(c.type==='cancelWorkflowNavigation'){if(this.workflow.id===c.workflowId)this.navigating=false;return this.snapshot();}
+    if(c.type==='codeContext'||c.type==='codeApply'){
+      if(!assistantEnabled&&!this.options.assistantEnabled)throw new Error('The offline build supports local editing. Open regular Wandel for conversational edits.');
+      // Code mode: the AI sees the page as cleaned HTML with the page's styles, and answers with one component.
+    if(c.type==='codeContext'){
+      const page=pageForAI(this.root,{focus:this.findSelected()});this.codeRefs=page.refs;
+      const components=componentsOn(this.workflow,this.stateId).map(op=>({id:op.id,title:op.title,html:op.html,css:op.css,js:op.js,refs:Object.keys(op.refs)}));
+      return {...this.snapshot(),codePage:{html:page.html,css:page.css,components}};
+    }
+    if(c.type==='codeApply'){
+      this.authoring=true;this.projectionActive=true;this.replay=false;this.interacting=true;this.picking=false;this.dragging=false;
+      const existing=c.answer.replaces?componentsOn(this.workflow,this.stateId).find(op=>op.id===c.answer.replaces):undefined;
+      if(c.answer.replaces&&!existing)throw new Error(`There is no component “${c.answer.replaces}” on this screen to change.`);
+      const op=componentOperation(c.answer,this.codeRefs,this.root,existing);
+      const checkpoint={token:c.token,before:this.workflow,stateId:this.stateId,dirty:this.dirty,past:[...this.history.past],future:[...this.history.future]};
+      const known=new Set(this.unresolved);
+      this.commit(withComponent(this.workflow,this.stateId,op),this.stateId);
+      const problems=this.unresolved.filter(issue=>!known.has(issue)&&/component|script/i.test(issue));
+      const host=[...this.root.querySelectorAll<HTMLElement>('[data-dx-code]')].find(el=>el.dataset.dxOwned===op.id);
+      if(!problems.length&&!host)problems.push('The component didn’t appear on the page: its place wasn’t found.');
+      if(!problems.length&&host){
+        // The checks the AI wrote, with real clicks through the app's own handlers. Values they set are put back afterwards.
+        const region=(host.parentElement?.closest('section,article,main,[role=main],[role=dialog]')||host.parentElement)!;
+        const clickable=(el:HTMLElement)=>!el.closest('a[href],[type=submit]')&&(!!el.closest('[data-dx-code]')||region.contains(el)||Object.values(op.refs).some(path=>{try{return !!this.root.querySelector(path)?.contains(el);}catch{return false;}}));
+        const values={...this.replayData};
+        try{problems.push(...await this.renderer.trial(()=>runChecks(c.checks,{root:this.root,press:el=>this.press(el),element:name=>{const path=op.refs[name];try{return path?this.root.querySelector<HTMLElement>(path):null;}catch{return null;}},clickable})));}
+        finally{for(const key of Object.keys(this.replayData))delete this.replayData[key];Object.assign(this.replayData,values);this.render(true);}
+        problems.push(...(this.renderer.codeReport().find(report=>report.id===op.id)?.errors||[]).map(error=>'While it ran: '+error));
+      }
+      this.assistantCheckpoint={...checkpoint,after:JSON.stringify(this.workflow)};
+      this.emit();return {...this.snapshot(),codeResult:{id:op.id,problems:[...new Set(problems)].slice(0,8)}};
+    }
+    }
     if(c.type.startsWith('assistant')){
       if(!assistantEnabled&&!this.options.assistantEnabled)throw new Error('The offline build supports local editing. Open regular Wandel for voice and conversational edits.');
       // Chat can inspect a page even when its prototype overlay is off.
