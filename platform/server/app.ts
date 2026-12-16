@@ -130,7 +130,7 @@ export function createPlatform(options:{db:DB;config:Config;ai:AIProvider;mail:M
    if(part==='invites'&&item&&method==='DELETE')return json(teams.cancelInvite(u,teamId,decodeURIComponent(item)));
   }
   if(path.startsWith('/api/github/')||path==='/api/implementations'||path.startsWith('/api/implementations/'))return implementation.handle(u.id,req);
-  if(['/api/assistant/plan','/api/assistant/transcribe','/api/assistant/speak','/api/assistant/verify','/api/assistant/diagnostic'].includes(path)&&method==='POST'||path==='/api/assistant/models'&&method==='GET')return json(await assistant.handle(u.id,req));
+  if(['/api/assistant/plan','/api/assistant/code','/api/assistant/transcribe','/api/assistant/speak','/api/assistant/verify','/api/assistant/diagnostic'].includes(path)&&method==='POST'||path==='/api/assistant/models'&&method==='GET')return json(await assistant.handle(u.id,req));
   if(path==='/api/workflow-links'&&method==='GET')return json({links:links.list(u.id)});
   if(path==='/api/public-views'&&method==='GET')return json({views:views.list(u.id)});
   if(path==='/api/public-views'&&method==='POST'){rateLimit(db,'public-view-publish:'+u.id,5,clock().getTime(),60000);const raw=await req.text();if(Buffer.byteLength(raw)>MAX_PUBLIC_VIEW_BYTES+1048576)throw new APIError(413,'BODY_TOO_LARGE','This page is too large to publish.');return json({view:views.create(u.id,JSON.parse(raw))},201);}

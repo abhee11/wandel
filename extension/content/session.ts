@@ -684,7 +684,8 @@ export class Session {
     if(c.type==='codeContext'){
       const page=pageForAI(this.root,{focus:this.findSelected()});this.codeRefs=page.refs;
       const components=componentsOn(this.workflow,this.stateId).map(op=>({id:op.id,title:op.title,html:op.html,css:op.css,js:op.js,refs:Object.keys(op.refs)}));
-      return {...this.snapshot(),codePage:{html:page.html,css:page.css,components}};
+      const focus=this.findSelected(),selected=focus?[...page.refs].find(([,el])=>el===focus)?.[0]:undefined;
+      return {...this.snapshot(),codePage:{url:this.url.href,title:document.title.slice(0,300),viewport:{width:innerWidth,height:innerHeight},html:page.html,css:page.css,components,...(selected?{selected}:{})}};
     }
     if(c.type==='codeApply'){
       this.authoring=true;this.projectionActive=true;this.replay=false;this.interacting=true;this.picking=false;this.dragging=false;

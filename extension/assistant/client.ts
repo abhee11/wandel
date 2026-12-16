@@ -5,7 +5,8 @@ import {conversationHistory,type ChatTurn} from './conversation';
 import {AssistantPlanSchema,PageContextSchema,VisualVerdictSchema,type AssistantPlan,type PageContext} from './schema';
 import {continuesChat,stableNames} from './stableRefs';
 import type {ModelChoice} from '../shared/models';
-async function request(path:string,body:BodyInit,contentType:string,signal:AbortSignal){
+import {CodeAnswerSchema,type CodeAnswer,type CodeRequest} from './codeSchema';
+async function request(path:string,body:BodyInit,contentType:string,signal:AbortSignal,ms?:number){
  return withDeadline(async bounded=>{
  const token=await accountToken();if(bounded.aborted)throw new Error('Request canceled.');const result=await fetch(accountConfig.apiOrigin+'/api/assistant/'+path,{method:'POST',credentials:'omit',headers:{'Content-Type':contentType,Authorization:'Bearer '+token},body,signal:bounded});
  const data=await result.json();
@@ -14,11 +15,18 @@ async function request(path:string,body:BodyInit,contentType:string,signal:Abort
  // Limit codes travel with the message so the conversation can say which limit applies and when it clears.
  if(!result.ok){const e=data.error||{},tag=['AI_LIMIT_REACHED','RATE_LIMITED','AI_RATE_LIMITED','AI_NOT_CONFIGURED','ASSISTANT_DISABLED','ASSISTANT_TIMEOUT','INCOMPLETE_PLAN'].includes(e.code)?` [${e.code}${e.resetsAt?';resets='+e.resetsAt:''}${e.retryAfter?';wait='+e.retryAfter:''}]`:'';throw new Error((e.message||'The assistant is unavailable. Your draft is unchanged.')+tag);}
  return data;
- },signal);
+ },signal,ms);
 }
 // turnId groups every call for one chat message, which counts as one AI action.
 /** The models this server offers. An older server, or none signed in, simply shows no switcher. */
-export async function availableModels(){const token=await accountToken();const result=await fetch(accountConfig.apiOrigin+'/api/assistant/models',{credentials:'omit',headers:{Authorization:'Bearer '+token}});if(!result.ok)return {models:[] as ModelChoice[],default:''};return await result.json() as {models:ModelChoice[];default:string};}
+export async function availableModels(){const token=await accountToken();const result=await fetch(accountConfig.apiOrigin+'/api/assistant/models',{credentials:'omit',headers:{Authorization:'Bearer '+token}});if(!result.ok)return {models:[] as ModelChoice[],default:''};const list=await result.json() as {models:ModelChoice[];default:string;code?:boolean};serverCode=!!list.code;return list;}
+let serverCode=false;
+/** Whether requests are built as code components: the server says so (WANDEL_CODE_MODE), or this browser turned it on to try it. */
+export const codeMode=()=>{try{const local=localStorage.getItem('wandel:code');return local==='1'||(local!=='0'&&serverCode);}catch{return serverCode;}};
+/** Code mode: the page as HTML to the AI, one component and its checks back. A component takes longer to write than a plan. */
+export async function codeConversation(input:Omit<CodeRequest,'requestId'|'model'>,signal:AbortSignal):Promise<CodeAnswer>{const model=chosenModel();
+ const data=await request('code',JSON.stringify({...(model?{model}:{}),...input,requestId:crypto.randomUUID()}),'application/json',signal,300000);
+ return CodeAnswerSchema.parse(data.answer);}
 const modelKey='wandel:model';
 export const chosenModel=()=>localStorage.getItem(modelKey)||undefined;
 export const chooseModel=(id:string)=>localStorage.setItem(modelKey,id);
