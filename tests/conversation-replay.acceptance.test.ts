@@ -124,7 +124,9 @@ const cases:Record<string,()=>Case>={
    const looksSelected=(tab:HTMLElement)=>{const lit=(el:HTMLElement)=>{const css=getComputedStyle(el),color=css.borderBottomColor||'',width=parseFloat(css.borderBottomWidth||'0');
      return (width>0&&css.borderBottomStyle!=='none'&&!/transparent|rgba\(0, 0, 0, 0\)/.test(color)&&!/230, 230, 235/.test(color))||/inset/.test(css.boxShadow||'')||/underline/.test(css.textDecorationLine||css.textDecoration||'');};
     return lit(tab)||tab.getAttribute('aria-selected')==='true'||[...tab.querySelectorAll<HTMLElement>('*')].some(n=>shown(n)&&(lit(n)||(/^[1-6]px$/.test(n.style.height)&&!!n.style.backgroundColor&&!/transparent/.test(n.style.backgroundColor))));};
-   const feedbackShown=(marker:string)=>!!smallest(n=>text(n).includes(marker));
+   // Text a person can see: hidden descendants don't count, though they are still in a parent's textContent.
+   const visibleText=(n:Node):string=>n.nodeType===3?n.textContent||'':n instanceof HTMLElement&&(getComputedStyle(n).display==='none'||n.hidden)?'':[...n.childNodes].map(visibleText).join('');
+   const feedbackShown=(marker:string)=>visibleText(root).replace(/\s+/g,' ').includes(marker);
    if(!problems.length)for(const i of [0,1,2,3,0,4,2]){
     const m=metrics[i];tabs[i]!.click();await settle();
     const selected=metrics.filter((_,j)=>looksSelected(tabs[j]!)).map(x=>x.key),showing=metrics.filter(x=>feedbackShown(x.marker)).map(x=>x.key);
