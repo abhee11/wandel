@@ -4,7 +4,7 @@
  * sandbox with a small toolkit for what only Wandel can do: find the app elements it was written against, keep values
  * that survive reloads and share links, and react to the user's clicks on the app's own controls.
  */
-import {eventConstructors} from './codeMode';
+import {eventConstructors,styleReader} from './codeMode';
 import {createSandbox,type Sandbox} from './codeSandbox';
 import {sanitizeCss,sanitizeMarkup} from './customMarkup';
 
@@ -61,7 +61,7 @@ export function runCode(spec:CodeSpec,target:HTMLElement,hooks:CodeHooks):Runnin
  const globals={...eventConstructors(doc.defaultView!),document:box.wrap(doc),wandel,console:{log:log('log'),warn:log('warn'),error:log('error')},
   setTimeout:(fn:unknown,ms:unknown)=>box.setTimer('timeout',fn,ms),setInterval:(fn:unknown,ms:unknown)=>box.setTimer('interval',fn,ms),
   clearTimeout:box.clearTimer,clearInterval:box.clearTimer,requestAnimationFrame:(fn:unknown)=>box.setTimer('timeout',fn,16),cancelAnimationFrame:box.clearTimer,
-  getComputedStyle:(el:unknown)=>box.wrap(getComputedStyle(box.unwrap(el) as Element))};
+  getComputedStyle:(el:unknown,pseudo?:unknown)=>{const node=box.unwrap(el);if(!(node instanceof Element))throw new TypeError('getComputedStyle needs an element.');return styleReader(node,pseudo);}};
  const dispose=()=>{for(const [listener,capture] of appClicks)doc.removeEventListener('click',listener,capture);box.dispose();host.remove();};
  try{if(spec.js.trim())box.run(spec.js,globals);}
  catch(error){dispose();throw new Error(`The component’s script failed: ${error instanceof Error?error.message:String(error)}`.slice(0,400));}

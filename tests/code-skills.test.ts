@@ -117,6 +117,15 @@ describe('M2’s metrics as they really are: selection drawn in ::before/::after
   expect(html).not.toMatch(/class="SlideItem-sc-14v1ufw-2 dopxfo"[^>]*wandel-draws/);
  });
 
+ it('checks can read what ::after draws, as they would in Chrome',{timeout:30000},async()=>{
+  load();const root=document.querySelector<HTMLElement>('[data-site-root]')!;
+  const problems=await runChecks(`const [a,b]=document.querySelectorAll('.SlideItem-sc-14v1ufw-2');
+check.expect(getComputedStyle(a,'::after').backgroundColor==='rgb(142, 71, 255)','selected bar: '+getComputedStyle(a,'::after').backgroundColor);
+check.expect(getComputedStyle(b,'::after').backgroundColor==='rgba(0, 0, 0, 0)','unselected bar: '+getComputedStyle(b,'::after').backgroundColor);
+await check.click(b.querySelector('button'));check.expect(getComputedStyle(b,'::after').getPropertyValue('background-color')==='rgb(142, 71, 255)','after clicking Talk Time');`,{root,press,element:()=>null,clickable:()=>true});
+  expect(problems).toEqual([]);
+ });
+
  it('a component that copies the app’s class and switches its bar off with CSS passes Wandel’s test',{timeout:30000},async()=>{
   load();const restore=swap(`const mine=wandel.root.querySelector('.wx-item'),content=wandel.el('content');let saved='';
 function set(on){mine.classList.toggle('iDFmbb',on);mine.classList.toggle('dopxfo',!on);if(on)mine.setAttribute('data-wx-on','');else mine.removeAttribute('data-wx-on');}

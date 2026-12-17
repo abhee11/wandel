@@ -135,7 +135,7 @@ export async function runChecks(js:string,hooks:CheckHooks,timeout=30000):Promis
  let done:Promise<unknown>=Promise.resolve();
  try{
   box.run(`__done((async()=>{\n${js}\n})());`,{document:box.wrap(doc),check,__done:(promise:unknown)=>{done=promise as Promise<unknown>;},console:{log(){},warn(){},error(){}},
-   getComputedStyle:(el:unknown)=>{const node=box.unwrap(el);if(!(node instanceof Element))throw new TypeError('getComputedStyle needs an element.');const css=view.getComputedStyle(node);return new Proxy({},{get:(_,key)=>typeof key==='string'?(key==='getPropertyValue'?(name:unknown)=>css.getPropertyValue(String(name)):(css as unknown as Record<string,unknown>)[key]):undefined});},
+   getComputedStyle:(el:unknown,pseudo?:unknown)=>{const node=box.unwrap(el);if(!(node instanceof Element))throw new TypeError('getComputedStyle needs an element.');return styleReader(node,pseudo);},
    setTimeout:(fn:unknown,ms:unknown)=>box.setTimer('timeout',fn,ms),clearTimeout:box.clearTimer,...eventConstructors(view)});
   let timer:ReturnType<typeof setTimeout>|undefined;
   await Promise.race([Promise.resolve(done),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('The checks took longer than 30 seconds; check fewer combinations.')),timeout);})]).finally(()=>clearTimeout(timer));
@@ -150,6 +150,15 @@ const defaults=new Set(['none','normal','auto','0px','static','visible','0px non
 export function lookOf(el:Element){const css=el.ownerDocument.defaultView!.getComputedStyle(el);const own=lookProps.map(name=>[name,css.getPropertyValue(name)] as const).filter(([,value])=>value&&!defaults.has(value)).map(([name,value])=>`${name}:${value}`).join(';');const marks=drawnBy(el);return marks?own+(own?';':'')+marks:own;}
 
 type Pseudo='::before'|'::after';
+/** getComputedStyle for sandboxed code, read-only, with ::before/::after (which the page's own rules give where the engine can't compute them). */
+export function styleReader(node:Element,pseudo?:unknown){
+ const view=node.ownerDocument.defaultView!,which=typeof pseudo==='string'?pseudo.trim().toLowerCase().replace(/^:(?!:)/,'::'):'';
+ if(which&&which!=='::before'&&which!=='::after')throw new TypeError('getComputedStyle reads an element, its ::before or its ::after.');
+ if(which&&!engineHasPseudo(view)){const values=pseudoStyle(node,which as Pseudo)||{};const read=(name:string)=>values[name.replace(/[A-Z]/g,c=>'-'+c.toLowerCase())]??(name==='content'?'none':'');
+  return new Proxy({},{get:(_,key)=>typeof key==='string'?(key==='getPropertyValue'?(name:unknown)=>read(String(name)):read(key)):undefined});}
+ const css=which?view.getComputedStyle(node,which):view.getComputedStyle(node);
+ return new Proxy({},{get:(_,key)=>typeof key==='string'?(key==='getPropertyValue'?(name:unknown)=>css.getPropertyValue(String(name)):(css as unknown as Record<string,unknown>)[key]):undefined});
+}
 const pseudoProps=['content','background-color','background-image','border-bottom','border-top','box-shadow','height','width','opacity','transform'] as const;
 /** The rules that style a ::before or ::after, per document: only elements matching one of them can draw anything there. */
 const pseudoRules=new WeakMap<Document,{at:string;rules:{base:string;which:Pseudo;style:CSSStyleDeclaration}[]}>();
@@ -249,7 +258,7 @@ async function exploreOne(step:ExploreStep,{root,refs,press}:ExploreHooks):Promi
  // run: a read-mostly script in the component sandbox; anything it changes is undone straight after.
  const box=createSandbox('explore-'+crypto.randomUUID().slice(0,8),root.ownerDocument),view=root.ownerDocument.defaultView!;
  let value:unknown,logs:string[]=[];
- try{box.run(`__out((function(){\n${step.js}\n})());`,{document:box.wrap(root.ownerDocument),getComputedStyle:(el:unknown)=>{const node=box.unwrap(el);if(!(node instanceof Element))throw new TypeError('getComputedStyle needs an element.');const css=view.getComputedStyle(node);return new Proxy({},{get:(_,key)=>typeof key==='string'?(key==='getPropertyValue'?(name:unknown)=>css.getPropertyValue(String(name)):(css as unknown as Record<string,unknown>)[key]):undefined});},
+ try{box.run(`__out((function(){\n${step.js}\n})());`,{document:box.wrap(root.ownerDocument),getComputedStyle:(el:unknown,pseudo?:unknown)=>{const node=box.unwrap(el);if(!(node instanceof Element))throw new TypeError('getComputedStyle needs an element.');return styleReader(node,pseudo);},
   console:{log:(...args:unknown[])=>{logs.push(args.map(String).join(' ').slice(0,300));}},__out:(v:unknown)=>{value=v;}});}
  finally{box.dispose();}
  const plain=(v:unknown,depth=0):unknown=>{const raw=box.unwrap(v);if(raw instanceof Element)return `<${raw.tagName.toLowerCase()}> “${(raw.textContent||'').replace(/\s+/g,' ').trim().slice(0,60)}”`;if(Array.isArray(v)&&depth<3)return v.slice(0,60).map(x=>plain(x,depth+1));if(v&&typeof v==='object'&&depth<3)return Object.fromEntries(Object.entries(v).slice(0,60).map(([k,x])=>[k,plain(x,depth+1)]));return v;};
