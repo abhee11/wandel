@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 // Every skill's example really works, on a page like the ones it was written for: its own checks pass and so do Wandel's.
-import {it,expect} from 'vitest';
+import {it,expect,describe} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {describe as describeElement} from '../extension/content/locator';
 import {selectorPath} from '../extension/content/selectorPath';
 import {Renderer} from '../extension/content/renderer';
 import {createWorkflow,addOperation} from '../extension/prototype/engine';
-import {runChecks,checkGroup} from '../extension/content/codeMode';
+import {runChecks,checkGroup,pageForAI} from '../extension/content/codeMode';
 import {codeSkills} from '../extension/assistant/codeSkills';
 import type {Operation} from '../extension/shared/model';
+import {pressTarget} from '../extension/content/session';
 const skill=(id:string)=>codeSkills.find(s=>s.id===id)!.example;
 const tick=()=>new Promise(resolve=>setTimeout(resolve,5));
-const press=async(el:HTMLElement)=>{el.click();await tick();};
+const press=async(el:HTMLElement)=>{pressTarget(el).click();await tick();};
 async function run(id:string,anchor:string,refs:Record<string,string>){
  const root=document.querySelector<HTMLElement>('[data-site-root]')!,example=skill(id),path=(sel:string)=>selectorPath(document.querySelector(sel)!,root)!;
  const op={id:'code-'+id,kind:'code',title:id,target:describeElement(document.querySelector<HTMLElement>(anchor)!).locator,anchor:path(anchor),position:'inside',html:example.html,css:example.css,js:example.js,
@@ -97,4 +98,37 @@ it('Wandel’s own test sees a selection drawn with a shaded background and a se
  wandel.onAppClick('.Metric-sc-9',el=>{if(!wandel.root.contains(el))me.querySelector('.Bar-sc-10').style.backgroundColor='rgba(0, 0, 0, 0)';});`;
 try{const {problems}=await run('join-group','.Metrics',{});expect(problems.join('\n')).toMatch(/Wandel’s own test: after clicking “COVERAGE\+”, .* still look/);}
  finally{Object.assign(example,saved);}
+});
+
+describe('M2’s metrics as they really are: selection drawn in ::before/::after by a swapped class',()=>{
+ const load=()=>{
+  document.body.innerHTML=readFileSync('tests/fixtures/m2-feedback-metrics.html','utf8').replace(/^<!--.*?-->\n/,'');
+  const root=document.querySelector<HTMLElement>('[data-site-root]')!,feedback:Record<string,string>={engagement:'Engagement feedback',talk:'Talk time feedback'};
+  // As M2's React: the overlay button takes the click; the app rewrites each item's className.
+  const items=[...root.querySelectorAll<HTMLElement>('.SlideItem-sc-14v1ufw-2')];
+  for(const item of items)item.querySelector('.SlideItemButton-sc-14v1ufw-8')!.addEventListener('click',()=>{for(const other of items)other.className='SlideItem-sc-14v1ufw-2 '+(other===item?'iDFmbb':'dopxfo');root.querySelector('.FeedbackText-sc-40')!.textContent=feedback[item.dataset.metric!];});
+ };
+ const swap=(js:string,html:string)=>{const example=codeSkills.find(s=>s.id==='join-group')!.example,saved={...example};Object.assign(example,{html,js,css:'.SliderContent-sc-14v1ufw-1:has([data-wx-on]) > .SlideItem-sc-14v1ufw-2::after{background-color:transparent!important}\n.SliderContent-sc-14v1ufw-1:has([data-wx-on]) > .SlideItem-sc-14v1ufw-2::before{background:none!important}\n.SliderContent-sc-14v1ufw-1:has([data-wx-on]) > .SlideItem-sc-14v1ufw-2 .Label-sc-14v1ufw-5{color:rgb(110,108,127)!important}',checks:''});return ()=>Object.assign(example,saved);};
+ const html='<div class="SlideItem-sc-14v1ufw-2 dopxfo wx-item"><div class="MeterWrapper-sc-14v1ufw-3"><span class="Score-sc-14v1ufw-6">55%</span></div><div class="Label-sc-14v1ufw-5"><span>Lesson plan coverage</span></div></div>';
+
+ it('the page the AI reads says where the selection is drawn',()=>{
+  load();const {html}=pageForAI(document.querySelector<HTMLElement>('[data-site-root]')!);
+  expect(html).toMatch(/class="SlideItem-sc-14v1ufw-2 iDFmbb"[^>]*wandel-draws="::before: background gradient[^"]*; ::after: background rgb\(142, 71, 255\), 4px tall"/);
+  expect(html).not.toMatch(/class="SlideItem-sc-14v1ufw-2 dopxfo"[^>]*wandel-draws/);
+ });
+
+ it('a component that copies the app’s class and switches its bar off with CSS passes Wandel’s test',{timeout:30000},async()=>{
+  load();const restore=swap(`const mine=wandel.root.querySelector('.wx-item'),content=wandel.el('content');let saved='';
+function set(on){mine.classList.toggle('iDFmbb',on);mine.classList.toggle('dopxfo',!on);if(on)mine.setAttribute('data-wx-on','');else mine.removeAttribute('data-wx-on');}
+mine.addEventListener('click',()=>{set(true);if(!saved)saved=content.textContent;content.textContent='Coverage feedback';});
+wandel.onAppClick('.SlideItem-sc-14v1ufw-2',el=>{if(wandel.root.contains(el))return;set(false);saved='';});set(false);`,html);
+  try{const {problems}=await run('join-group','.SliderContent-sc-14v1ufw-1',{content:'.FeedbackText-sc-40'});expect(problems).toEqual([]);}finally{restore();}
+ });
+
+ it('a component that only sets inline borders leaves two lit, and Wandel’s test says so',{timeout:30000},async()=>{
+  load();const restore=swap(`const mine=wandel.root.querySelector('.wx-item'),content=wandel.el('content'),apps=[...document.querySelectorAll('.SlideItem-sc-14v1ufw-2')].filter(t=>!wandel.root.contains(t));
+mine.addEventListener('click',()=>{mine.style.borderBottom='4px solid rgb(142, 71, 255)';for(const a of apps)a.style.borderBottom='4px solid transparent';content.textContent='Coverage feedback';});
+wandel.onAppClick('.SlideItem-sc-14v1ufw-2',el=>{if(!wandel.root.contains(el))mine.style.borderBottom='';});`,html);
+  try{const {problems}=await run('join-group','.SliderContent-sc-14v1ufw-1',{content:'.FeedbackText-sc-40'});expect(problems.join('\n')).toMatch(/Wandel’s own test: after clicking “55%.*still look/);}finally{restore();}
+ });
 });

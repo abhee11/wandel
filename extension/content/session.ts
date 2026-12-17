@@ -1079,11 +1079,20 @@ export class Session {
   destroy(){if(this.destroyed)return;this.destroyed=true;clearTimeout(this.copyTimer);this.staleBanner?.remove();for(const type of behindModal)window.removeEventListener(type,this.modalGuard,true);for(const type of pressEvents)window.removeEventListener(type,this.pressGuard,true);document.removeEventListener('visibilitychange',this.checkStale);window.removeEventListener('focus',this.checkStale);this.stopWatch?.();this.assistant?.reset();this.closeComparison?.();this.closeLayouts?.();clearTimeout(this.draftTimer);window.removeEventListener('change',this.connectionChange,true);window.removeEventListener('keydown',this.connectionEnter,true);window.removeEventListener('dx-progress-done',this.progressDone,true);window.removeEventListener('input',this.inputMirror,true);window.removeEventListener('change',this.inputMirror,true);if(this.selectionFrame!==undefined)window.cancelAnimationFrame(this.selectionFrame);this.selectionFrame=undefined;window.removeEventListener('scroll',this.paintSelection,true);window.removeEventListener('resize',this.paintSelection);this.selectionOutline.remove();this.pageEditor.destroy();this.cancelDrag();window.removeEventListener('dragstart',this.nativeDrag,true);window.removeEventListener('pointerdown',this.dragStart,true);window.removeEventListener('pointermove',this.dragMove,true);window.removeEventListener('pointerup',this.dragEnd,true);window.removeEventListener('pointercancel',this.cancelDrag,true);window.removeEventListener('blur',this.blur);this.observer.disconnect();clearTimeout(this.timer);window.removeEventListener('click',this.handleClick,true);window.removeEventListener('pointermove',this.hover,true);window.removeEventListener('keydown',this.escape,true);window.removeEventListener('keyup',this.keyup,true);this.renderer.reset();this.outline.remove();this.listeners.clear();}
 }
 /** A real press: pointer, mouse and click events at the element's centre, so the page's own handlers run as for a person's click. */
-function firePress(el:HTMLElement){
+function firePress(target:HTMLElement){
+  // A person's click lands on what is on top at that spot: apps often lay an invisible button over a whole tab or card.
+  const el=pressTarget(target);
   const r=el.getBoundingClientRect(),at={bubbles:true,cancelable:true,composed:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0};
   const Pointer=typeof PointerEvent==='function'?PointerEvent:MouseEvent,pointer=(type:string,buttons:number)=>new Pointer(type,{...at,buttons,pointerId:1,isPrimary:true,pointerType:'mouse'} as PointerEventInit);
   el.dispatchEvent(pointer('pointerdown',1));el.dispatchEvent(new MouseEvent('mousedown',{...at,buttons:1}));if(el.isConnected&&typeof el.focus==='function')el.focus({preventScroll:true});
   el.dispatchEvent(pointer('pointerup',0));el.dispatchEvent(new MouseEvent('mouseup',{...at,buttons:0}));el.dispatchEvent(new MouseEvent('click',{...at,buttons:0}));
+}
+/** What a click in the middle of el reaches: the topmost element there when it is inside el, else el. Without layout (tests), an empty button laid over el. */
+export function pressTarget(el:HTMLElement):HTMLElement{
+  const r=el.getBoundingClientRect(),doc=el.ownerDocument;
+  if(r.width&&r.height&&typeof doc.elementFromPoint==='function'){const top=doc.elementFromPoint(r.left+r.width/2,r.top+r.height/2);if(top instanceof HTMLElement&&top!==el&&el.contains(top))return top;if(top)return el;}
+  const cover=[...el.querySelectorAll<HTMLElement>(':scope > button, :scope > [role=button]')].find(b=>!(b.textContent||'').trim()&&getComputedStyle(b).position==='absolute');
+  return cover||el;
 }
 /** Resolves once the page stops changing for a moment (at most 1.5 s). */
 function settle(){return new Promise<void>(resolve=>{let quiet:ReturnType<typeof setTimeout>;const done=()=>{watcher.disconnect();clearTimeout(quiet);clearTimeout(limit);resolve();};const watcher=new MutationObserver(()=>{clearTimeout(quiet);quiet=setTimeout(done,150);});watcher.observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true});quiet=setTimeout(done,150);const limit=setTimeout(done,1500);});}

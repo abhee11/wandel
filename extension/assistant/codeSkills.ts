@@ -11,7 +11,11 @@ export const codeSkills:CodeSkill[]=[
   guide:`Place your items inside the app's group container (position "inside" or next to an app item), reusing the app items' own classes so they look the same. Name the app's items and the app's content area in refs.
 On a click on yours: mark yours selected, copy the app's unselected look onto every app item (inline style, exactly as the app's unselected one computes), and show your content: either write it into the app's content area (save the app's text first) or show your own panel and hide the app's area.
 On a click on an app item (wandel.onAppClick): unselect yours, restore the app's content area exactly (its text or its display), and let the app's own selection show. Keep the chosen key in wandel.state and redraw from it on start.
-Check every item after every other item, yours and the app's: exactly one looks selected, and only its content is visible.`,
+Check every item after every other item, yours and the app's: exactly one looks selected, and only its content is visible.
+When the page shows wandel-draws on the app's items (for example "::after: background rgb(142, 71, 255), 4px tall"), the app draws its selection in ::before/::after and switches it by swapping a class (styled-components: the selected item has one generated class, the others another). Inline styles can't reach ::before/::after, so:
+- Make yours look exactly like the app's: give your item the app items' shared class plus the selected item's generated class while yours is selected, and the unselected item's class otherwise (class names from the page you were given).
+- Switch the app's mark off with CSS while yours is selected, keyed on an attribute of your own element, never on the app's items (the app rewrites their classes): .Row:has([data-wx-on]) > .AppItem::after{background-color:transparent!important} and ::before{background:none!important}, plus every other property that differs between the app's selected and unselected item (the label's colour). Set data-wx-on on your selected item; remove it when an app item is clicked.
+- The app may lay an invisible button over each item: wandel.onAppClick on the item's selector still catches clicks on anything inside it, and your own item can listen for clicks on itself.`,
   example:{html:`<div class="Metric-sc-31 wx-tab" data-key="coverage"><span>55%</span><span>LESSON PLAN COVERAGE</span></div>`,
    css:`.wx-tab{cursor:pointer}`,
    js:`const content=wandel.el('content'),appTabs=[...document.querySelectorAll('.Metric-sc-31')].filter(t=>!wandel.root.contains(t));

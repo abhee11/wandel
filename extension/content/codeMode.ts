@@ -36,6 +36,8 @@ export function pageForAI(root:HTMLElement,options:{focus?:Element|null;budget?:
   if(el instanceof HTMLInputElement&&['checkbox','radio'].includes(el.type)&&el.checked&&!el.hasAttribute('checked'))attributes.push('checked');
   const owned=(el as HTMLElement).dataset?.dxCode?(el as HTMLElement).dataset.dxOwned:undefined;if(owned)attributes.push(`wandel-component="${quote(owned)}"`);
   const isHidden=hidden||hiddenBy(el);if(isHidden&&!hidden)attributes.push('wandel-hidden');
+  // What CSS draws in ::before/::after isn't in the markup: often the selected tab's underline or shading.
+  if(!isHidden){const marks=drawnBy(el);if(marks)attributes.push(`wandel-draws="${quote(marks)}"`);}
   const r=el.getBoundingClientRect(),inView=!isHidden&&r.bottom>0&&r.right>0&&r.top<vh&&r.left<vw;
   const node:VNode={el,open:`<${tag} ${attributes.join(' ')}>`,close:`</${tag}>`,children:[],size:0,depth,collapsed:false,keep:!!focus&&(el===focus||el.contains(focus)||focus.contains(el)),inView,elements:1};
   if(sensitive(el)){node.children.push('[private]');}
@@ -145,7 +147,57 @@ export async function runChecks(js:string,hooks:CheckHooks,timeout=30000):Promis
 /** The computed styles that matter for matching a look, as short text. */
 const lookProps=['display','position','color','background-color','background-image','font-family','font-size','font-weight','line-height','letter-spacing','text-transform','text-decoration-line','border-top','border-right','border-bottom','border-left','border-radius','box-shadow','padding','margin','gap','width','height','opacity','cursor','flex-direction','align-items','justify-content'];
 const defaults=new Set(['none','normal','auto','0px','static','visible','0px none rgb(0, 0, 0)','rgba(0, 0, 0, 0)','1']);
-export function lookOf(el:Element){const css=el.ownerDocument.defaultView!.getComputedStyle(el);return lookProps.map(name=>[name,css.getPropertyValue(name)] as const).filter(([,value])=>value&&!defaults.has(value)).map(([name,value])=>`${name}:${value}`).join(';');}
+export function lookOf(el:Element){const css=el.ownerDocument.defaultView!.getComputedStyle(el);const own=lookProps.map(name=>[name,css.getPropertyValue(name)] as const).filter(([,value])=>value&&!defaults.has(value)).map(([name,value])=>`${name}:${value}`).join(';');const marks=drawnBy(el);return marks?own+(own?';':'')+marks:own;}
+
+type Pseudo='::before'|'::after';
+const pseudoProps=['content','background-color','background-image','border-bottom','border-top','box-shadow','height','width','opacity','transform'] as const;
+/** The rules that style a ::before or ::after, per document: only elements matching one of them can draw anything there. */
+const pseudoRules=new WeakMap<Document,{at:string;rules:{base:string;which:Pseudo;style:CSSStyleDeclaration}[]}>();
+function rulesFor(doc:Document){
+ // Pages add rules as they go (styled-components does for each new class): read them again whenever the sheets change.
+ let now=String(doc.styleSheets.length);for(const sheet of doc.styleSheets){try{now+=':'+sheet.cssRules.length;}catch{now+=':x';}}
+ const cached=pseudoRules.get(doc);if(cached&&cached.at===now&&cached.rules.every(rule=>rule.style.parentRule?.parentStyleSheet?.ownerNode?.isConnected!==false))return cached.rules;
+ const rules:{base:string;which:Pseudo;style:CSSStyleDeclaration}[]=[];
+ const visit=(list:CSSRuleList)=>{for(const rule of list){
+  if(rule instanceof CSSStyleRule){for(const part of rule.selectorText.split(',')){const match=part.trim().match(/^(.*?)(::?)(before|after)$/i);if(match)rules.push({base:match[1].trim()||'*',which:('::'+match[3].toLowerCase()) as Pseudo,style:rule.style});}}
+  else if(rule instanceof CSSMediaRule){if(doc.defaultView?.matchMedia?.(rule.conditionText)?.matches!==false)visit(rule.cssRules);}
+  else if(typeof CSSSupportsRule!=='undefined'&&rule instanceof CSSSupportsRule)visit(rule.cssRules);
+ }};
+ for(const sheet of doc.styleSheets){try{visit(sheet.cssRules);}catch{/* another site's stylesheet can't be read */}}
+ pseudoRules.set(doc,{at:now,rules});return rules;
+}
+const engineHasPseudo=(view:Window)=>!/jsdom/i.test(view.navigator.userAgent);
+/** A ::before or ::after's style. Browsers compute it; where they can't (tests), the matching rules are applied in order, !important first. */
+export function pseudoStyle(el:Element,which:Pseudo):Record<string,string>|null{
+ const doc=el.ownerDocument,view=doc.defaultView!,rules=rulesFor(doc).filter(rule=>rule.which===which&&(()=>{try{return el.matches(rule.base);}catch{return false;}})());
+ if(!rules.length)return null;
+ if(engineHasPseudo(view)){const css=view.getComputedStyle(el,which);return Object.fromEntries(pseudoProps.map(name=>[name,css.getPropertyValue(name)]));}
+ const out:Record<string,string>={},important=new Set<string>();
+ for(const rule of rules)for(const name of pseudoProps){
+  const longhand=name==='background-color'?['background-color','background']:name==='background-image'?['background-image','background']:[name];
+  for(const prop of longhand){let value=rule.style.getPropertyValue(prop).trim();if(!value)continue;
+   if(prop==='background'){if(name==='background-color'&&/gradient|url\(/.test(value))continue;if(name==='background-image'&&!/gradient|url\(/.test(value)){if(/^(none|transparent)$/.test(value))value='none';else continue;}}
+   value=value.replace(/\s*,\s*/g,', ').replace(/^transparent$/,'rgba(0, 0, 0, 0)');const strong=rule.style.getPropertyPriority(prop)==='important';if(important.has(name)&&!strong)continue;out[name]=value;if(strong)important.add(name);}
+ }
+ return out;
+}
+/** What an element's ::before and ::after draw, as short text ("" when nothing): apps often draw a selected underline or shading there. */
+export function drawnBy(el:Element):string{
+ const parts:string[]=[];
+ for(const which of ['::before','::after'] as Pseudo[]){const css=pseudoStyle(el,which);if(!css)continue;
+  const content=css['content']||'';if(!content||content==='none'||content==='normal')continue;
+  const bits:string[]=[];const color=css['background-color']||'',image=css['background-image']||'';
+  if(color&&!/^(transparent|rgba\(0, 0, 0, 0\)|none)$/.test(color))bits.push('background '+color);
+  if(image&&image!=='none')bits.push('background '+(/gradient/.test(image)?'gradient':'image'));
+  for(const side of ['border-bottom','border-top']){const value=css[side]||'';if(value&&!/^0px|none/.test(value))bits.push(side+' '+value);}
+  if(css['box-shadow']&&css['box-shadow']!=='none')bits.push('shadow');
+  if(!bits.length)continue;
+  if(css['height']&&css['height']!=='auto')bits.push(css['height']+' tall');
+  if(css['opacity']&&css['opacity']!=='1')bits.push('opacity '+css['opacity']);
+  parts.push(which+': '+bits.join(', '));
+ }
+ return parts.join('; ');
+}
 
 /** Event constructors for sandboxed code: events can be fired on Wandel's own elements (the sandbox refuses the app's). */
 export function eventConstructors(view:Window){
@@ -206,12 +258,12 @@ async function exploreOne(step:ExploreStep,{root,refs,press}:ExploreHooks):Promi
 }
 
 /** How an item looks for "is it the selected one": its own and its children's borders, colours, weight and marks. */
-function selectionLook(el:Element,deep=true){
+function selectionLook(el:Element,depth:'own'|'shallow'|'deep'='deep'){
  const view=el.ownerDocument.defaultView!;
  const box=(c:CSSStyleDeclaration)=>[c.borderBottomColor,c.borderBottomWidth,c.borderBottomStyle,c.borderTopColor,c.backgroundColor,c.backgroundImage,c.color,c.fontWeight,c.boxShadow,c.textDecorationLine,c.opacity,c.outlineColor,c.outlineStyle].join('|');
  // Apps often draw the selected underline with ::after or ::before, or a bar element inside the item.
- const css=(node:Element)=>{const own=box(view.getComputedStyle(node));let marks='';if(!/jsdom/.test(view.navigator.userAgent))for(const pseudo of ['::after','::before'])try{const c=view.getComputedStyle(node,pseudo);if(c.content&&c.content!=='none'&&c.content!=='normal')marks+=pseudo+box(c)+c.width+c.height+c.transform;}catch{/* no pseudo-element support */}return own+marks+'|'+((node as HTMLElement).style?.borderBottom||'');};
- return [el.getAttribute('aria-selected')||'',el.getAttribute('aria-current')||'',el.getAttribute('data-state')||'',el.className&&typeof el.className==='string'?el.className.split(/\s+/).filter(name=>/active|selected|current|checked|on$/i.test(name)).join(' '):'',css(el),...(deep?[...el.querySelectorAll('*')].slice(0,16):[...el.children].slice(0,6).filter(child=>!(child.textContent||'').trim())).map(css)].join('/');
+ const css=(node:Element)=>box(view.getComputedStyle(node))+'|'+drawnBy(node)+'|'+((node as HTMLElement).style?.borderBottom||'');
+ return [el.getAttribute('aria-selected')||'',el.getAttribute('aria-current')||'',el.getAttribute('data-state')||'',el.className&&typeof el.className==='string'?el.className.split(/\s+/).filter(name=>/active|selected|current|checked|on$/i.test(name)).join(' '):'',css(el),...(depth==='deep'?[...el.querySelectorAll('*')].slice(0,16):depth==='shallow'?[...el.children].slice(0,6).filter(child=>!(child.textContent||'').trim()):[]).map(css)].join('/');
 }
 /** The selectable group a component joined: the app's items beside it that look alike, one of them looking selected, plus the component's own items of the same kind. */
 export function groupAround(host:HTMLElement):{app:HTMLElement[];mine:HTMLElement[]}|null{
@@ -225,9 +277,10 @@ export function groupAround(host:HTMLElement):{app:HTMLElement[];mine:HTMLElemen
  const mine=[...host.children].filter((el):el is HTMLElement=>el instanceof HTMLElement&&(el.matches('button,[role=tab],[tabindex]')||getComputedStyle(el).cursor==='pointer'||el.tagName===peers[0].tagName));
  if(!mine.length)return null;
  // A selection group: a tab role, or one item (the app's or the component's) looks different from the rest right now.
- const all=[...peers,...mine],looks=all.map(el=>selectionLook(el,false)),tabby=peers.some(el=>el.matches('[role=tab],[aria-selected]'));
- const odd=looks.filter(look=>looks.filter(other=>other===look).length===1).length;
- if(!tabby&&!(odd>=1&&odd<=2))return null;
+ // Looked at two ways: with the item's empty inner parts (a bar element), and its own box alone (the component's items may be built differently inside).
+ const all=[...peers,...mine],tabby=peers.some(el=>el.matches('[role=tab],[aria-selected]'));
+ const oddOut=(looks:string[])=>{const odd=looks.filter(look=>looks.filter(other=>other===look).length===1).length;return odd>=1&&odd<=2;};
+ if(!tabby&&!oddOut(all.map(el=>selectionLook(el,'shallow')))&&!oddOut(all.map(el=>selectionLook(el,'own'))))return null;
  return {app:peers,mine};
 }
 /** Text a person can see in an element: hidden descendants don't count. */

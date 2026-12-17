@@ -14,12 +14,13 @@ import {createPlatform} from '../platform/server/app';
 import {configuration} from '../platform/server/config';
 import {MockAIProvider} from '../platform/server/providers';
 import {OpenAIAssistant} from '../platform/server/assistant';
-import {Session} from '../extension/content/session';
+import {Session,pressTarget} from '../extension/content/session';
 import {Repository,BrowserStorage} from '../extension/storage/store';
 import {runRequest} from '../extension/assistant/requestLoop';
 import {planConversation,verifyConversation,setKnowledgeTarget,codeConversation,codeReview} from '../extension/assistant/client';
 import {runCodeRequest,codeSuits} from '../extension/assistant/codeRequest';
 import {blankCopy,screenPattern} from '../extension/knowledge/blank';
+import {drawnBy} from '../extension/content/codeMode';
 import {captureCopy} from '../extension/content/duplicate';
 import {setLibrary} from '../extension/knowledge/library';
 import {chooseTeam} from '../extension/knowledge/store';
@@ -104,11 +105,12 @@ const cases:Record<string,()=>Case>={
  // Beta report (2026-12-16): three metric tabs like Talk Time, each with its own score and feedback, from a pasted JSON. Page made up from the screenshot.
  'feedback-metrics':()=>{
   const feedback:Record<string,string>={engagement:'You drew contributions from multiple students, but sustained attention and productive participation were uneven across vocabulary practice, reading, and discussion. Consider assigning alternating reader and listener roles for each paragraph.',talk:'You spoke for 78% of the lesson. Students’ turns were short; consider pausing after questions so more students answer.'};
-  return {pages:{'https://replay.test/groups/1/feedback':'tests/fixtures/made-up-my-feedback-metrics.html'},start:'https://replay.test/groups/1/feedback',
-  // As M2's React code: clicks are handled at the root and only reach the tabs the app rendered itself; a copy has no handler of its own.
-  setup:root=>{const tabs=new Map([...root.querySelectorAll<HTMLElement>('.Metric-sc-31')].map(tab=>[tab,tab.dataset.metric!]));
-   root.addEventListener('click',event=>{const tab=(event.target as HTMLElement).closest<HTMLElement>('.Metric-sc-31');const metric=tab&&tabs.get(tab);if(!metric)return;
-    for(const [el] of tabs)el.style.borderBottom='4px solid '+(el===tab?'rgb(123, 41, 255)':'transparent');root.querySelector('.FeedbackText-sc-40')!.textContent=feedback[metric];});},
+  return {pages:{'https://replay.test/groups/1/feedback':'tests/fixtures/m2-feedback-metrics.html'},start:'https://replay.test/groups/1/feedback',
+  // As M2's React code (read from the real page, Dec 17): the invisible button over each item takes the click, handled at the root, and only for the items the
+  // app rendered itself; the app rewrites each item's className, which swaps the ::before shading and ::after bar.
+  setup:root=>{const items=new Map([...root.querySelectorAll<HTMLElement>('.SlideItem-sc-14v1ufw-2')].map(item=>[item.querySelector('.SlideItemButton-sc-14v1ufw-8')!,item]));
+   root.addEventListener('click',event=>{const item=items.get(event.target as HTMLElement);if(!item)return;
+    for(const other of items.values())other.className='SlideItem-sc-14v1ufw-2 '+(other===item?'iDFmbb':'dopxfo');root.querySelector('.FeedbackText-sc-40')!.textContent=feedback[item.dataset.metric!];});},
   script:[{user:readFileSync('tests/fixtures/metrics-request.txt','utf8')}],
   answer:()=>'Yes, add all three as I described: each shows its score as a percentage like Talk Time, and selecting it highlights it like the other tabs and shows its feedback.',
   check:async({root,session})=>{
@@ -123,12 +125,14 @@ const cases:Record<string,()=>Case>={
    // Looks selected: an underline, inset shadow or bar like the app's own, or marked selected.
    const looksSelected=(tab:HTMLElement)=>{const lit=(el:HTMLElement)=>{const css=getComputedStyle(el),color=css.borderBottomColor||'',width=parseFloat(css.borderBottomWidth||'0');
      return (width>0&&css.borderBottomStyle!=='none'&&!/transparent|rgba\(0, 0, 0, 0\)/.test(color)&&!/230, 230, 235/.test(color))||/inset/.test(css.boxShadow||'')||/underline/.test(css.textDecorationLine||css.textDecoration||'');};
-    return lit(tab)||tab.getAttribute('aria-selected')==='true'||[...tab.querySelectorAll<HTMLElement>('*')].some(n=>shown(n)&&(lit(n)||(/^[1-6]px$/.test(n.style.height)&&!!n.style.backgroundColor&&!/transparent/.test(n.style.backgroundColor))));};
+    // M2 draws its selected bar in ::after; anything drawn there or in ::before counts as a mark.
+    const drawn=(el:HTMLElement)=>/::after: [^;]*(background rgb\((?!0, 0, 0)|border-bottom)/.test(drawnBy(el));
+    return lit(tab)||drawn(tab)||tab.getAttribute('aria-selected')==='true'||[...tab.querySelectorAll<HTMLElement>('*')].some(n=>shown(n)&&(lit(n)||(/^[1-6]px$/.test(n.style.height)&&!!n.style.backgroundColor&&!/transparent/.test(n.style.backgroundColor))));};
    // Text a person can see: hidden descendants don't count, though they are still in a parent's textContent.
    const visibleText=(n:Node):string=>n.nodeType===3?n.textContent||'':n instanceof HTMLElement&&(getComputedStyle(n).display==='none'||n.hidden)?'':[...n.childNodes].map(visibleText).join('');
    const feedbackShown=(marker:string)=>visibleText(root).replace(/\s+/g,' ').includes(marker);
    if(!problems.length)for(const i of [0,1,2,3,0,4,2]){
-    const m=metrics[i];tabs[i]!.click();await settle();
+    const m=metrics[i];pressTarget(tabs[i]!).click();await settle();
     const selected=metrics.filter((_,j)=>looksSelected(tabs[j]!)).map(x=>x.key),showing=metrics.filter(x=>feedbackShown(x.marker)).map(x=>x.key);
     report.push(`clicked ${m.key}: selected [${selected.join(', ')}], feedback shown [${showing.join(', ')}]`);
     if(selected.join()!==m.key)problems.push(`after clicking ${m.key}, selected looks like [${selected.join(', ')}]`);
