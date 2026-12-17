@@ -83,3 +83,18 @@ it('Wandel’s own test catches feedback left over from the previously clicked t
  try{const {problems}=await run('join-group','.Metrics-sc-30',{content:'.FeedbackText-sc-40'});expect(problems.join('\n')).toMatch(/depends on what was clicked before/);}
  finally{Object.assign(example,saved);}
 });
+
+it('Wandel’s own test sees a selection drawn with a shaded background and a separate underline bar',{timeout:30000},async()=>{
+ document.body.innerHTML='<main data-site-root><div class="Metrics">'+['engagement','talk','coverage'].map((m,i)=>`<div class="Metric-sc-9 h${i}" data-metric="${m}" style="cursor:pointer"><span>${m.toUpperCase()}</span><div class="Bar-sc-10"></div></div>`).join('')+'</div><p class="FeedbackText">Engagement feedback</p></main>';
+ const tabs=[...document.querySelectorAll<HTMLElement>('.Metric-sc-9')];
+ const paint=(on:HTMLElement)=>{for(const t of tabs){t.style.backgroundImage=t===on?'linear-gradient(rgb(240, 240, 245), rgb(250, 250, 250))':'none';t.querySelector<HTMLElement>('.Bar-sc-10')!.style.backgroundColor=t===on?'rgb(168, 130, 255)':'rgba(0, 0, 0, 0)';}};
+ paint(tabs[0]);document.querySelector('.Metrics')!.addEventListener('click',e=>{const t=(e.target as HTMLElement).closest<HTMLElement>('.Metric-sc-9');if(t){paint(t);document.querySelector('.FeedbackText')!.textContent=t.dataset.metric+' feedback';}});
+ const example=codeSkills.find(s=>s.id==='join-group')!.example,saved={...example};
+ // Lights its own tab but never clears the app's highlight: what the screenshot shows.
+ example.html='<div class="wx" style="cursor:pointer"><span>COVERAGE+</span><div class="Bar-sc-10"></div></div>';
+ example.css='';example.checks='';
+ example.js=`const me=wandel.root.querySelector('.wx');me.addEventListener('click',()=>{me.querySelector('.Bar-sc-10').style.backgroundColor='rgb(123, 41, 255)';});
+ wandel.onAppClick('.Metric-sc-9',el=>{if(!wandel.root.contains(el))me.querySelector('.Bar-sc-10').style.backgroundColor='rgba(0, 0, 0, 0)';});`;
+try{const {problems}=await run('join-group','.Metrics',{});expect(problems.join('\n')).toMatch(/Wandel’s own test: after clicking “COVERAGE\+”, .* still look/);}
+ finally{Object.assign(example,saved);}
+});

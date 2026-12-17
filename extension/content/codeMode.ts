@@ -206,9 +206,12 @@ async function exploreOne(step:ExploreStep,{root,refs,press}:ExploreHooks):Promi
 }
 
 /** How an item looks for "is it the selected one": its own and its children's borders, colours, weight and marks. */
-function selectionLook(el:Element){
- const css=(node:Element)=>{const c=node.ownerDocument.defaultView!.getComputedStyle(node);return [c.borderBottomColor,c.borderBottomWidth,c.borderBottomStyle,c.backgroundColor,c.color,c.fontWeight,c.boxShadow,c.textDecorationLine,c.opacity,(node as HTMLElement).style?.borderBottom||''].join('|');};
- return [el.getAttribute('aria-selected')||'',el.getAttribute('aria-current')||'',css(el),...[...el.children].slice(0,6).map(css)].join('/');
+function selectionLook(el:Element,deep=true){
+ const view=el.ownerDocument.defaultView!;
+ const box=(c:CSSStyleDeclaration)=>[c.borderBottomColor,c.borderBottomWidth,c.borderBottomStyle,c.borderTopColor,c.backgroundColor,c.backgroundImage,c.color,c.fontWeight,c.boxShadow,c.textDecorationLine,c.opacity,c.outlineColor,c.outlineStyle].join('|');
+ // Apps often draw the selected underline with ::after or ::before, or a bar element inside the item.
+ const css=(node:Element)=>{const own=box(view.getComputedStyle(node));let marks='';if(!/jsdom/.test(view.navigator.userAgent))for(const pseudo of ['::after','::before'])try{const c=view.getComputedStyle(node,pseudo);if(c.content&&c.content!=='none'&&c.content!=='normal')marks+=pseudo+box(c)+c.width+c.height+c.transform;}catch{/* no pseudo-element support */}return own+marks+'|'+((node as HTMLElement).style?.borderBottom||'');};
+ return [el.getAttribute('aria-selected')||'',el.getAttribute('aria-current')||'',el.getAttribute('data-state')||'',el.className&&typeof el.className==='string'?el.className.split(/\s+/).filter(name=>/active|selected|current|checked|on$/i.test(name)).join(' '):'',css(el),...(deep?[...el.querySelectorAll('*')].slice(0,16):[...el.children].slice(0,6).filter(child=>!(child.textContent||'').trim())).map(css)].join('/');
 }
 /** The selectable group a component joined: the app's items beside it that look alike, one of them looking selected, plus the component's own items of the same kind. */
 export function groupAround(host:HTMLElement):{app:HTMLElement[];mine:HTMLElement[]}|null{
@@ -222,7 +225,7 @@ export function groupAround(host:HTMLElement):{app:HTMLElement[];mine:HTMLElemen
  const mine=[...host.children].filter((el):el is HTMLElement=>el instanceof HTMLElement&&(el.matches('button,[role=tab],[tabindex]')||getComputedStyle(el).cursor==='pointer'||el.tagName===peers[0].tagName));
  if(!mine.length)return null;
  // A selection group: a tab role, or one item (the app's or the component's) looks different from the rest right now.
- const all=[...peers,...mine],looks=all.map(selectionLook),tabby=peers.some(el=>el.matches('[role=tab],[aria-selected]'));
+ const all=[...peers,...mine],looks=all.map(el=>selectionLook(el,false)),tabby=peers.some(el=>el.matches('[role=tab],[aria-selected]'));
  const odd=looks.filter(look=>looks.filter(other=>other===look).length===1).length;
  if(!tabby&&!(odd>=1&&odd<=2))return null;
  return {app:peers,mine};
