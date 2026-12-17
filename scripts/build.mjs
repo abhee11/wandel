@@ -14,6 +14,8 @@ const store=process.argv.includes('--store');
 // Connecting GitHub is switched on per build, and never in a store build yet.
 defines['process.env.WANDEL_GITHUB']=JSON.stringify(!store&&process.env.WANDEL_GITHUB==='true'?'true':'');
 defines['process.env.NODE_ENV']='"production"';
+// A tester build with code mode on by default (the AI writes one component and its checks). Never in a store build.
+defines['process.env.WANDEL_CODE_DEFAULT']=JSON.stringify(!store&&process.env.WANDEL_CODE_DEFAULT==='true'?'true':'');
 await mkdir(out,{recursive:true});
 await Promise.all([
   build({entryPoints:[free?'extension/background/free.ts':'extension/background/index.ts'],outfile:out+'/background.js',bundle:true,format:'esm',target:'chrome116',minifySyntax:true,define:defines}),

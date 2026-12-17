@@ -22,7 +22,8 @@ async function request(path:string,body:BodyInit,contentType:string,signal:Abort
 export async function availableModels(){const token=await accountToken();const result=await fetch(accountConfig.apiOrigin+'/api/assistant/models',{credentials:'omit',headers:{Authorization:'Bearer '+token}});if(!result.ok)return {models:[] as ModelChoice[],default:''};const list=await result.json() as {models:ModelChoice[];default:string;code?:boolean};serverCode=!!list.code;return list;}
 let serverCode=false;
 /** Whether requests are built as code components: the server says so (WANDEL_CODE_MODE), or this browser turned it on to try it. */
-export const codeMode=()=>{try{const local=localStorage.getItem('wandel:code');return local==='1'||(local!=='0'&&serverCode);}catch{return serverCode;}};
+export const codeMode=()=>{try{const local=localStorage.getItem('wandel:code');return local==='1'||(local!=='0'&&(serverCode||builtWithCode));}catch{return serverCode||builtWithCode;}};
+const builtWithCode=process.env.WANDEL_CODE_DEFAULT==='true';
 /** Code mode: the page as HTML to the AI, one component and its checks back. A component takes longer to write than a plan. */
 export async function codeConversation(input:Omit<CodeRequest,'requestId'|'model'>,signal:AbortSignal):Promise<CodeAnswer>{const model=chosenModel();
  const data=await request('code',JSON.stringify({...(model?{model}:{}),...input,requestId:crypto.randomUUID()}),'application/json',signal,300000);
