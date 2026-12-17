@@ -40,6 +40,8 @@ it('mode-from-menu: the menu item turns on a mode with a checkbox per row, and S
 
 it('edit-in-place: the app’s Edit makes the text itself editable, with no separate box',{timeout:30000},async()=>{
  document.body.innerHTML='<main data-site-root><section class="Clip"><button class="Edit">Edit name</button><div class="Bars">bars</div></section></main>';
+ // As M2's Edit name does: a rename dialog that takes the focus.
+ document.querySelector('.Edit')!.addEventListener('click',()=>{const d=document.createElement('div');d.setAttribute('role','dialog');d.innerHTML='<input value="Clip"><button class="close">Cancel</button>';document.body.append(d);d.querySelector('input')!.focus();d.querySelector('.close')!.addEventListener('click',()=>d.remove());});
  const {problems}=await run('edit-in-place','.Clip',{editButton:'.Edit'});
  expect(problems).toEqual([]);
 });

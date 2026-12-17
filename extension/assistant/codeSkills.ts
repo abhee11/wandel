@@ -61,8 +61,9 @@ check.expect(check.text(rows[1].querySelector('.Speaker-sc-45'))==='Educator','S
  {id:'edit-in-place',title:'Make text editable in place (with the app’s Edit, or its own)',
   when:/\b(edit|editable|rename|change the text|in place|inline)\b/i,
   guide:`Edit the text where it is: make that same element editable (contenteditable="plaintext-only", focus it, put the caret at the end), with a subtle outline while editing. Never swap it for a separate textarea, input or box: people asked for this explicitly ("there shouldn't be a separate box").
+App controls often open their own dialog (an Edit button that renames): that dialog takes the keyboard focus, which would end your editing at once. So start editing only once no dialog is open (check every 200 ms), never in the same moment as the app's click; and do not make the same control finish editing, since pressing it again opens the dialog again.
 Decide from the user's words whether the app's own control keeps doing what it does: "as well", "also", "too" mean it does, so react with wandel.onAppClick (after the app; if the app opens a dialog, start editing when it closes or right away); "instead", "rather than" mean it doesn't, so use wandel.takeOverClick. If unsure, keep the app's behaviour and add your own way in too (clicking the text itself).
-Finish on Enter, on blur (clicking away), or the same trigger again; Escape puts the old text back. Then remove contenteditable, keep the text in wandel.state under a key per item, and show saved text on start. Only the item whose control was used becomes editable.
+Finish on Enter or on blur (clicking away); Escape puts the old text back. Then remove contenteditable, keep the text in wandel.state under a key per item, and show saved text on start. Only the item whose control was used becomes editable.
 Check: use the control (or click the text), expect the text itself to be editable (it has the contenteditable attribute) and no new input or textarea, change it, click away, and expect the new text and editing off.`,
   example:{html:`<p class="wx-summary">Students met most criteria.</p>`,css:`.wx-summary[contenteditable]{outline:2px solid #b9a6ff;outline-offset:2px;border-radius:4px}`,
    js:`const p=wandel.root.querySelector('.wx-summary');const saved=wandel.state.get('wx_summary');if(saved)p.textContent=saved;let before='';
@@ -70,8 +71,11 @@ function edit(){if(p.hasAttribute('contenteditable'))return;before=p.textContent
 function done(keep){if(!p.hasAttribute('contenteditable'))return;if(!keep)p.textContent=before;p.removeAttribute('contenteditable');wandel.state.set('wx_summary',p.textContent);}
 p.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();done(true);}if(e.key==='Escape')done(false);});
 p.addEventListener('blur',()=>done(true));p.addEventListener('click',edit);
-wandel.onAppClick(wandel.el('editButton'),()=>{if(p.hasAttribute('contenteditable'))done(true);else edit();});`,
-   checks:`await check.click(check.el('editButton'));const p=document.querySelector('.wx-summary');check.expect(p.hasAttribute('contenteditable'),'Edit should make the summary itself editable.');
+// The app's Edit may open its own dialog, which takes the focus: start editing once no dialog is open.
+const dialogOpen=()=>!!document.querySelector('[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]');
+let tries=0;function editWhenFree(){if(dialogOpen()&&tries++<300){setTimeout(editWhenFree,200);return;}tries=0;edit();}
+wandel.onAppClick(wandel.el('editButton'),()=>setTimeout(editWhenFree,0));`,
+   checks:`await check.click(check.el('editButton'));const dialogClose=document.querySelector('[role=dialog] .close');if(dialogClose){await check.click(dialogClose);}await check.wait(400);const p=document.querySelector('.wx-summary');check.expect(p.hasAttribute('contenteditable'),'Edit should make the summary itself editable.');
 check.expect(!document.querySelector('[data-dx-code] textarea,[data-dx-code] input'),'There should be no separate editing box.');
 p.textContent='New summary.';p.dispatchEvent(new Event('blur'));check.expect(!p.hasAttribute('contenteditable')&&check.text(p)==='New summary.','Clicking away should keep the new text and stop editing.');`}},
  {id:'add-content',title:'Add a card, summary, banner or section that matches the page',

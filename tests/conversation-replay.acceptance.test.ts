@@ -55,7 +55,7 @@ function rubricCase(retry:boolean):Case{return {pages:{'https://replay.test/obse
   // As M2 really behaves (Dec 12): the pencil is "Edit name" and opens a rename dialog over the page; nothing appears inside the clip.
   let dialogs=0;
   for(const clip of clips)clip.querySelector<HTMLElement>('button.edit')!.addEventListener('click',()=>{dialogs++;const dialog=document.createElement('div');dialog.setAttribute('role','dialog');dialog.className='RenameDialog';
-   dialog.innerHTML='<h2>Edit name</h2><input value="Clip name"><button class="close">Cancel</button><button class="close">Save</button>';dialog.querySelectorAll('.close').forEach(b=>b.addEventListener('click',()=>dialog.remove()));root.append(dialog);});
+   dialog.innerHTML='<h2>Edit name</h2><input value="Clip name"><button class="close">Cancel</button><button class="close">Save</button>';dialog.querySelectorAll('.close').forEach(b=>b.addEventListener('click',()=>dialog.remove()));root.append(dialog);dialog.querySelector('input')!.focus();});
   await session.dispatch({type:'interact'});await settle();
   const summaryOf=(clip:HTMLElement)=>{const bars=clip.querySelector('.Rubrics-sc-70')!;return [...clip.querySelectorAll<HTMLElement>('[data-dx-owned]')].filter(n=>shown(n)&&(n.textContent||'').trim().length>40&&!!(n.compareDocumentPosition(bars)&Node.DOCUMENT_POSITION_FOLLOWING)).sort((a,b)=>a.querySelectorAll('*').length-b.querySelectorAll('*').length)[0];};
   const summaries=clips.map(summaryOf);report.push('summaries: '+summaries.map(s=>JSON.stringify((s?.textContent||'').trim().slice(0,160))).join(' | '));
@@ -66,15 +66,15 @@ function rubricCase(retry:boolean):Case{return {pages:{'https://replay.test/obse
   const editable=(n:HTMLElement)=>n.isContentEditable||['true','plaintext-only'].includes(n.getAttribute('contenteditable')||'')||!!n.querySelector('[contenteditable=true],[contenteditable=plaintext-only]');
   // What a person does: click the clip's pencil, close its dialog, and try to type in the summary; if that isn't it, click the summary.
   clips[0].querySelector<HTMLElement>('button.edit')!.click();await settle();
-  const opened=dialogs;root.querySelector<HTMLElement>('.RenameDialog .close')?.click();await settle();
+  const opened=dialogs;{const close=root.querySelector<HTMLElement>('.RenameDialog .close');close?.focus();close?.click();}await settle();await new Promise(r=>setTimeout(r,500));
   let how='Edit name';if(!editable(summaries[0]!)){how='clicking the summary';summaries[0]!.click();await settle();}
   report.push('rename dialog still opened: '+(opened===1)+'; summary editable via '+how+': '+editable(summaries[0]!)+', clip 2 editable '+editable(summaries[1]!));
   expect(opened,'the app’s own Edit name still works').toBe(1);
   expect(editable(summaries[0]!),'clip 1 summary editable in place').toBe(true);expect(editable(summaries[1]!),'clip 2 untouched').toBe(false);
   const target=summaries[0]!.getAttribute('contenteditable')?summaries[0]!:summaries[0]!.querySelector<HTMLElement>('[contenteditable]')!;
   target.textContent='Edited overview of all rubrics.';target.dispatchEvent(new Event('input'));
-  // Finish as a person would: the same trigger again, or click away.
-  if(how==='Edit name'){clips[0].querySelector<HTMLElement>('button.edit')!.click();await settle();root.querySelector<HTMLElement>('.RenameDialog .close')?.click();}else{target.blur();}
+  // Finish as a person would: click away (a real click moves the focus).
+  clips[1].querySelector<HTMLElement>('.Rubrics-sc-70')?.setAttribute('tabindex','-1');clips[1].querySelector<HTMLElement>('.Rubrics-sc-70')?.focus();if(document.activeElement===target)target.blur();
   await settle();
   report.push('after finishing: '+JSON.stringify(summaries[0]!.textContent)+', still editable '+editable(summaries[0]!));
   expect(summaries[0]!.textContent).toContain('Edited overview of all rubrics.');expect(editable(summaries[0]!)).toBe(false);
