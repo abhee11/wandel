@@ -246,12 +246,14 @@ export async function checkGroup(host:HTMLElement,press:(el:HTMLElement)=>Promis
  const skip=new Set<Node>(items),content=()=>visibleText(region,skip).replace(/\s+/g,' ').trim();
  const on=new Map<HTMLElement,string>(),off=new Map<HTMLElement,string>(),shows=new Map<HTMLElement,string>();
  for(const item of items){if(!item.isConnected)continue;await press(item);on.set(item,selectionLook(item));shows.set(item,content());}
- for(const item of [...items].reverse()){if(!item.isConnected)continue;await press(item);
+ // Each item again, straight after one of the other kind (a component item before an app item, and the reverse): where leftovers hide.
+ for(const item of [...items].reverse()){if(!item.isConnected)continue;const other=group.mine.includes(item)?group.app.find(el=>el.isConnected):group.mine.find(el=>el.isConnected&&el!==item);if(other)await press(other);await press(item);
   const still=items.filter(other=>other!==item&&other.isConnected&&selectionLook(other)===on.get(other));
   for(const other of items)if(other!==item&&!off.has(other))off.set(other,selectionLook(other));
   if(still.length)problems.push(`Wandel’s own test: after clicking ${name(item)}, ${still.map(name).join(' and ')} still look${still.length===1?'s':''} selected; only the clicked item should.`);
   const now=content(),then=shows.get(item);
-  if(then!==undefined&&now!==then)problems.push(`Wandel’s own test: what shows after clicking ${name(item)} depends on what was clicked before it (content left over from another item, or missing).`);
+  if(then!==undefined&&now!==then){let at=0;while(at<now.length&&now[at]===then[at])at++;const cut=(text:string)=>JSON.stringify(text.slice(Math.max(0,at-30),at+90));
+   problems.push(`Wandel’s own test: what shows after clicking ${name(item)} depends on what was clicked before it. One time it showed …${cut(then)}…, another time …${cut(now)}….`);}
   if(problems.length>=4)break;}
  for(const item of items)if(off.has(item)&&off.get(item)===on.get(item))problems.push(`Wandel’s own test: clicking ${name(item)} doesn’t make it look selected.`);
  return [...new Set(problems)].slice(0,5);
