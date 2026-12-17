@@ -3,7 +3,8 @@ import {it,expect,beforeEach,afterEach,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {Session} from '../extension/content/session';
 import {Repository,BrowserStorage} from '../extension/storage/store';
-import {runCodeRequest} from '../extension/assistant/codeRequest';
+import {runCodeRequest,codeSuits,readAppNotes} from '../extension/assistant/codeRequest';
+import {skillsFor} from '../extension/assistant/codeSkills';
 import {OpenAIAssistant} from '../platform/server/assistant';
 import {codeOutputSchema,CodeAnswerSchema,type CodeAnswer} from '../extension/assistant/codeSchema';
 if(!document.elementsFromPoint)document.elementsFromPoint=()=>[];
@@ -27,7 +28,7 @@ const checks=`const tabs=[...document.querySelectorAll('.lp-tab,.Metric-sc-31')]
  for(const first of tabs)for(const tab of tabs){await check.click(first);await check.click(tab);const lit=tabs.filter(on);check.expect(lit.length===1&&lit[0]===tab,'After clicking '+check.text(tab)+', '+lit.length+' tabs look selected.');}
  await check.click(document.querySelector('[data-metric=coverage]'));check.expect(check.text(check.el('feedback'))==='Coverage feedback','Coverage shows the wrong feedback.');`;
 
-const reply=(page:{html:string},js:string,replaces=''):CodeAnswer=>({status:'component',message:'I added Lesson Plan Coverage and Fidelity next to Talk Time.',question:'',checks,
+const reply=(page:{html:string},js:string,replaces=''):CodeAnswer=>({status:'component',message:'I added Lesson Plan Coverage and Fidelity next to Talk Time.',question:'',checks,criteria:['Exactly one metric looks selected'],explore:[],notes:'The app marks the selected metric with a 4px purple bottom border.',
  component:{title:'Lesson plan metrics',replaces,anchor:replaces?'':ref(page.html,'.Metrics-sc-30'),position:'inside',css:'.lp-tab{cursor:pointer}',js,
   html:'<div class="lp-tab" data-metric="coverage">55% COVERAGE</div><div class="lp-tab" data-metric="fidelity">67% FIDELITY</div>',
   refs:replaces?[]:[{name:'feedback',ref:ref(page.html,'.FeedbackText-sc-40')},{name:'engagement',ref:ref(page.html,'[data-metric=engagement]')},{name:'talk',ref:ref(page.html,'[data-metric=talk]')}]}});
@@ -54,12 +55,58 @@ it('the server sends the page HTML, its CSS and the problems to fix, and reads t
 it('the panel loop builds, tries it, sends what failed back, and only says done once the fix passes',{timeout:60000},async()=>{
  session=new Session(document.querySelector<HTMLElement>('[data-site-root]')!,new Repository(new BrowserStorage()),new URL('https://app.test/groups/1/feedback'),{assistantEnabled:true});await session.init();await session.dispatch({type:'edit'});
  const s=session,calls:any[]=[],said:{text:string;edited?:boolean}[]=[];
- const codeConversation=async(input:any)=>{calls.push(input);return calls.length===1?reply(input.page,script(false)):reply(input.page,script(true),input.previous.answer.component.replaces);};
+ const codeConversation=async(input:any)=>{calls.push(input);return [calls.length===1?reply(input.page,script(false)):reply(input.page,script(true),input.previous.answer.component.replaces)];};
  const ref0=<T>(current:T)=>({current});
  const result=await runCodeRequest({bridge:{send:command=>s.dispatch(command)},context:async()=>({} as any),capture:async()=>undefined,setProgress:()=>{},answer:(text,edited)=>said.push({text,edited}),applying:()=>{},onSave:()=>{},
-  conversation:ref0([]),clarificationRequest:ref0(null),pending:ref0(''),epoch:ref0(1),scopeRef:ref0('here'),referenceRef:ref0(undefined),request:1,controller:new AbortController(),value:'Add coverage and fidelity tabs like Talk Time',origin:'here',userId:'u1',followUp:null,recordTurn:true,codeConversation});
+  conversation:ref0([]),clarificationRequest:ref0(null),pending:ref0(''),epoch:ref0(1),scopeRef:ref0('here'),referenceRef:ref0(undefined),request:1,controller:new AbortController(),value:'Add coverage and fidelity tabs like Talk Time',origin:'here',userId:'u1',followUp:null,recordTurn:true,codeConversation,candidates:1});
  expect(result).toEqual({waiting:false});expect(calls).toHaveLength(2);
  expect(calls[1].previous.problems.join('\n')).toMatch(/2 tabs look selected/);expect(calls[1].page.components.map((c:any)=>c.title)).toEqual(['Lesson plan metrics']);
  expect(said).toEqual([{text:'I added Lesson Plan Coverage and Fidelity next to Talk Time.',edited:true}]);
  const snap=await s.dispatch({type:'snapshot'});expect(snap.workflow.states[0].operations.filter(op=>op.kind==='code')).toHaveLength(1);expect(document.querySelectorAll('.lp-tab')).toHaveLength(2);
+});
+
+const io=(s:Session,codeConversation:any,said:{text:string;edited?:boolean}[],extra:any={})=>{const ref0=<T>(current:T)=>({current});return {bridge:{send:(command:any)=>s.dispatch(command)},context:async()=>({} as any),capture:async()=>undefined,setProgress:()=>{},answer:(text:string,edited?:boolean)=>said.push({text,edited}),applying:()=>{},onSave:()=>{},
+ conversation:ref0([]),clarificationRequest:ref0(null),pending:ref0(''),epoch:ref0(1),scopeRef:ref0('here'),referenceRef:ref0(undefined),request:1,controller:new AbortController(),value:'Add coverage and fidelity tabs like Talk Time',origin:'here',userId:'u1',followUp:null,recordTurn:true,codeConversation,...extra} as any;};
+async function open(){session=new Session(document.querySelector<HTMLElement>('[data-site-root]')!,new Repository(new BrowserStorage()),new URL('https://app.test/groups/1/feedback'),{assistantEnabled:true});await session.init();await session.dispatch({type:'edit'});return session;}
+
+it('the AI explores first: it clicks the app’s tab, learns what changed, then builds; what it learned is kept for this app',{timeout:60000},async()=>{
+ const s=await open(),calls:any[]=[],said:any[]=[];
+ const codeConversation=async(input:any)=>{calls.push(input);
+  if(calls.length===1)return [{...reply(input.page,''),status:'explore',message:'',component:{...reply(input.page,'').component,html:'',js:''},checks:'',explore:[{tool:'click',ref:ref(input.page.html,'[data-metric=talk]'),js:''},{tool:'inspect',ref:ref(input.page.html,'[data-metric=engagement]'),js:''},{tool:'run',ref:'',js:"return [...document.querySelectorAll('.Metric-sc-31')].map(t=>t.dataset.metric)"}]}];
+  return [reply(input.page,script(true))];};
+ await runCodeRequest(io(s,codeConversation,said,{candidates:1}));
+ const found=calls[1].explored;expect(found.map((x:any)=>x.tool)).toEqual(['click','inspect','run']);
+ expect(found[0].result).toMatch(/Clicked “.*TALK TIME/);expect(found[0].result).toMatch(/border-bottom/);expect(found[0].result).toMatch(/Talk time feedback/);
+ expect(found[1].result).toMatch(/Computed styles/);expect(found[2].result).toContain('"engagement"');
+ expect(said.at(-1).edited).toBe(true);expect(readAppNotes('https://app.test/x')).toMatch(/4px purple/);
+ // The next request on the same app gets it.
+ const next:any[]=[];await runCodeRequest(io(s,async(input:any)=>{next.push(input);return [{...reply(input.page,''),status:'answer',message:'ok'}];},[],{candidates:1}));expect(next[0].appNotes).toMatch(/4px purple/);
+});
+
+it('of two answers, the one that works is kept, and Wandel’s own test catches what the AI’s checks missed',{timeout:60000},async()=>{
+ const s=await open(),said:any[]=[];let calls=0;
+ // The first answer's checks are empty, so only Wandel's own group test can tell it leaves the app's tab highlighted.
+ const codeConversation=async(input:any)=>{calls++;return [{...reply(input.page,script(false)),checks:'',message:'FIRST'},{...reply(input.page,script(true)),message:'SECOND'}];};
+ await runCodeRequest(io(s,codeConversation,said));
+ expect(calls).toBe(1);expect(said).toEqual([{text:'SECOND',edited:true}]);
+ const snap=await s.dispatch({type:'snapshot'});expect(snap.workflow.states[0].operations.filter(op=>op.kind==='code')).toHaveLength(1);
+});
+
+it('a failed screenshot review sends its problems back to fix',{timeout:60000},async()=>{
+ const s=await open(),said:any[]=[],calls:any[]=[];let reviews=0;
+ const codeConversation=async(input:any)=>{calls.push(input);return [reply(input.page,script(true),input.previous?.answer.component.replaces||'')];};
+ const codeReview=async()=>(++reviews===1?{pass:false,problems:['The new tabs use a different font from Talk Time.']}:{pass:true,problems:[]});
+ await runCodeRequest(io(s,codeConversation,said,{candidates:1,codeReview,capture:async()=>'data:image/png;base64,AAAA'}));
+ expect(calls).toHaveLength(2);expect(calls[1].previous.problems.join()).toMatch(/different font/);expect(said.at(-1).edited).toBe(true);
+});
+
+it('requests that need another screen, copying or the library stay on the step-by-step path',()=>{
+ for(const text of ['copy the my record card from activity 4 here','go to the settings page and add a toggle','link this button to the next screen','add the card from the team library','I want a new page combining Activity 4 and Activity 5'])expect(codeSuits(text),text).toBe(false);
+ for(const text of ['Add 3 more metrics similar to talk time','Put a summary text above the rubric bars','Add an option in the 3 dots menu to correct speaker labels','make the header blue'])expect(codeSuits(text),text).toBe(true);
+});
+
+it('skills are picked for the kind of request',()=>{
+ expect(skillsFor('Add 3 more metrics similar to talk time').map(s=>s.id)).toContain('join-group');
+ expect(skillsFor('Add an option in the 3 dots menu to "Correct speaker labels"... checkboxes ... save').map(s=>s.id)).toContain('mode-from-menu');
+ expect(skillsFor('Put a summary text above the rubric meters. Clicking on edit should allow to edit that field as well.').map(s=>s.id)).toEqual(expect.arrayContaining(['edit-in-place']));
 });

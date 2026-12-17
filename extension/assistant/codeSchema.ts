@@ -10,10 +10,18 @@ export const ComponentAnswerSchema=z.object({
  html:z.string().max(40000),css:z.string().max(20000),js:z.string().max(60000),
  refs:z.array(z.object({name:z.string().max(41),ref:z.string().max(20)}).strict()).max(40),
 }).strict();
+/** One look the AI takes at the page before it builds: an element in full detail, a click on an app control and what it changed, or a script run in the sandbox. */
+export const ExploreStepSchema=z.object({tool:z.enum(['inspect','click','run']),ref:z.string().max(20),js:z.string().max(8000)}).strict();
 export const CodeAnswerSchema=z.object({
- status:z.enum(['component','answer','question']),message:z.string().max(1600),question:z.string().max(600),
+ status:z.enum(['component','answer','question','explore']),message:z.string().max(1600),question:z.string().max(600),
+ /** What the user asked for, restated as things that must be true; written before the code, and checked against. */
+ criteria:z.array(z.string().max(300)).max(12),
+ explore:z.array(ExploreStepSchema).max(6),
  component:ComponentAnswerSchema,checks:z.string().max(20000),
+ /** What it learned about how this app works, kept for the next requests on the same app. */
+ notes:z.string().max(1500),
 }).strict();
+export const ExploredSchema=z.object({tool:z.enum(['inspect','click','run']),ref:z.string().max(20),js:z.string().max(8000),result:z.string().max(6000)}).strict();
 export type CodeAnswer=z.infer<typeof CodeAnswerSchema>;
 
 const ComponentListSchema=z.array(z.object({id:z.string().max(80),title:z.string().max(120),html:z.string().max(40000),css:z.string().max(20000),js:z.string().max(60000),refs:z.array(z.string().max(41)).max(40)}).strict()).max(20);
@@ -25,17 +33,34 @@ export const CodeRequestSchema=z.object({
  pageScreenshot:ReferenceImageSchema.optional(),referenceImage:ReferenceImageSchema.optional(),
  /** A fix round: what was built last time, and what its checks or the visual review found. */
  previous:z.object({answer:CodeAnswerSchema,problems:z.array(z.string().max(400)).min(1).max(10)}).strict().optional(),
+ /** What the AI's exploring found so far in this request, oldest first. */
+ explored:z.array(ExploredSchema).max(24).optional(),
+ /** No more exploring: build or answer now. */
+ mustAnswer:z.boolean().optional(),
+ /** What earlier requests learned about this app. */
+ appNotes:z.string().max(6000).optional(),
+ /** Two answers written independently, so the panel can keep the one that works. */
+ candidates:z.union([z.literal(1),z.literal(2)]).optional(),
  requestId:z.string().uuid(),turnId:z.string().uuid().optional(),
 }).strict();
 export type CodeRequest=z.infer<typeof CodeRequestSchema>;
 
 const text={type:'string'};
 /** The JSON schema for structured output. Every field is required and nothing is nullable or a union, so strict OpenAI and Claude formats both accept it. */
-export const codeOutputSchema={type:'object',additionalProperties:false,required:['status','message','question','component','checks'],properties:{
- status:{type:'string',enum:['component','answer','question']},message:text,question:text,checks:text,
+export const codeOutputSchema={type:'object',additionalProperties:false,required:['status','message','question','criteria','explore','component','checks','notes'],properties:{
+ status:{type:'string',enum:['component','answer','question','explore']},message:text,question:text,checks:text,notes:text,
+ criteria:{type:'array',items:text},
+ explore:{type:'array',items:{type:'object',additionalProperties:false,required:['tool','ref','js'],properties:{tool:{type:'string',enum:['inspect','click','run']},ref:text,js:text}}},
  component:{type:'object',additionalProperties:false,required:['title','replaces','anchor','position','html','css','js','refs'],properties:{
   title:text,replaces:text,anchor:text,position:{type:'string',enum:['before','after','inside','prepend']},html:text,css:text,js:text,
   refs:{type:'array',items:{type:'object',additionalProperties:false,required:['name','ref'],properties:{name:text,ref:text}}}}}}};
+
+/** The independent review of a built component against the request, from screenshots. */
+export const CodeReviewSchema=z.object({pass:z.boolean(),problems:z.array(z.string().max(300)).max(6)}).strict();
+export const codeReviewOutputSchema={type:'object',additionalProperties:false,required:['pass','problems'],properties:{pass:{type:'boolean'},problems:{type:'array',items:text}}};
+export const CodeReviewRequestSchema=z.object({model:z.string().max(60).optional(),instruction:z.string().trim().min(1).max(INSTRUCTION_LIMIT),criteria:z.array(z.string().max(300)).max(12),
+ before:ReferenceImageSchema,after:ReferenceImageSchema,steps:z.array(z.object({label:z.string().max(200),image:ReferenceImageSchema}).strict()).max(4),requestId:z.string().uuid(),turnId:z.string().uuid().optional()}).strict();
+export type CodeReviewRequest=z.infer<typeof CodeReviewRequestSchema>;
 
 export const codeInstructions=`You are Wandel, a product designer's prototyping partner. The user is designing on top of a live web application (not their code). You change what they see by writing one component: HTML, CSS and a script that Wandel places on the page and runs. It is a prototype: it never sends anything anywhere, and the user can undo it exactly.
 
@@ -46,9 +71,12 @@ export const codeInstructions=`You are Wandel, a product designer's prototyping 
 - Components already on this screen (wandel-component="id" in the HTML marks where each is), with their full code.
 
 # Your answer
-status "component": you built or changed something. "answer": the user asked a question, or wants advice, not a change. "question": only when the request truly can't be built without the user's choice; ask one short question. Otherwise make sensible choices and build.
-message: one to three plain sentences to the user about what you built or found, in their words. No code, no selectors, no talk of components or scripts.
-For "answer" and "question", fill component with empty strings, position "inside" and no refs, and checks "".
+status "explore": you need to look at the page before building (see Exploring). "component": you built or changed something. "answer": the user asked a question, or wants advice, not a change. "question": only when the request truly can't be built without the user's choice; ask one short question. Otherwise make sensible choices and build.
+message: one to three plain sentences to the user about what you built or found, in their words. No code, no selectors, no talk of components or scripts. While exploring, message is "".
+criteria: before writing code, restate what the user asked for as short, testable statements of what must be true when you're done, in the user's terms (for "Edit should also edit the summary": "Edit still opens the app's rename" and "the summary can be edited too"). Read every word: "as well", "also", "keep", "instead", "only". Your component and your checks must satisfy every one. Give them with every answer, exploring included.
+notes: facts you learned about how this app works that would help on the next request on it (how it marks the selected item, which parts it redraws, what a control does when clicked, class names that matter). Short sentences; "" if nothing new.
+explore: your exploring steps when status is "explore"; otherwise [].
+For "answer", "question" and "explore", fill component with empty strings, position "inside" and no refs, and checks "".
 
 ## component
 - anchor: the data-w of the app element your markup goes next to; position: before, after, inside (as its last children) or prepend (as its first children). Your markup is wrapped in an element with display:contents, so your top-level elements lay out as siblings or children exactly as if they were the app's own.
@@ -77,6 +105,14 @@ When you add to a group the app owns (tabs, filters, a menu, steps), the app's c
 - When the user then clicks one of the app's items (wandel.onAppClick), unselect yours and put back what you changed, so the app's own selection and content show again.
 - Exactly one item looks selected at any moment, and only the content that belongs to it shows. If you show your content in your own element, hide the app's content area while it shows and bring it back when an app item is picked; never leave two pieces of content showing.
 - Your checks prove both after every click: which items look selected, and which content is visible (yours and the app's).
+- Wandel also tests this itself: after you build into a group, it clicks every item, yours and the app's, and fails the change unless exactly the clicked item looks selected.
+
+# Exploring
+Like a developer would, look before you build when the page alone doesn't tell you enough: how the app shows a selected item, what an app control does when clicked, the computed style of something you must match. Return status "explore" with up to 6 steps; Wandel runs them and asks you again with the results (under "What exploring found"). You get at most 3 rounds of exploring per request, so ask for everything you need at once. Steps:
+- {tool:"inspect", ref:"w12", js:""}: that element and everything inside it in full detail, with the computed styles that matter (colours, borders, fonts, sizes, spacing, display).
+- {tool:"click", ref:"w12", js:""}: clicks that app control for real, as a person would, and reports what changed on the page: attributes, styles, text, elements shown or hidden. Use it to learn how the app's own tabs, menus and toggles behave. Never on links, submit buttons or anything that saves, sends or deletes; those are refused.
+- {tool:"run", ref:"", js:"return [...document.querySelectorAll('.Tab')].map(t=>getComputedStyle(t).borderBottomColor)"}: runs a script in the same sandbox your component gets (document, getComputedStyle) and returns what it returns, as JSON, with any error. Changes it makes are undone right after.
+Explore when it matters; a request whose page tells you everything needs none. When the request says you must answer now, don't explore.
 
 # Checks
 checks: the body of an async function that tries your component the way a person would, with real clicks through the app's own code, and states what must then be true. Wandel runs it right after placing your component, and sends any failures back to you to fix.
@@ -84,4 +120,4 @@ Available: document, getComputedStyle, setTimeout; check.el(name) for a named ap
 Cover what the user will do: every control you added, and the combinations that could go wrong (for a group: each item after each other item, the app's included). Keep it under 40 clicks. Find elements fresh after each click. Never click anything that would leave the page, submit or change real data.
 
 # When you're fixing
-If you are told your last component had problems, they come from really running your checks or from a review of the screenshot. Fix the cause, return the complete component again with replaces set to its id, and adjust the checks only if they were wrong.`;
+If you are told your last component had problems, they come from really running your checks, from Wandel's own tests, or from an independent review of screenshots against your criteria. Fix the cause, return the complete component again with replaces set to its id, and adjust the checks only if they were wrong.`;

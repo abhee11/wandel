@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+// Every skill's example really works, on a page like the ones it was written for: its own checks pass and so do Wandel's.
+import {it,expect} from 'vitest';
+import {readFileSync} from 'node:fs';
+import {describe as describeElement} from '../extension/content/locator';
+import {selectorPath} from '../extension/content/selectorPath';
+import {Renderer} from '../extension/content/renderer';
+import {createWorkflow,addOperation} from '../extension/prototype/engine';
+import {runChecks,checkGroup} from '../extension/content/codeMode';
+import {codeSkills} from '../extension/assistant/codeSkills';
+import type {Operation} from '../extension/shared/model';
+const skill=(id:string)=>codeSkills.find(s=>s.id===id)!.example;
+const tick=()=>new Promise(resolve=>setTimeout(resolve,5));
+const press=async(el:HTMLElement)=>{el.click();await tick();};
+async function run(id:string,anchor:string,refs:Record<string,string>){
+ const root=document.querySelector<HTMLElement>('[data-site-root]')!,example=skill(id),path=(sel:string)=>selectorPath(document.querySelector(sel)!,root)!;
+ const op={id:'code-'+id,kind:'code',title:id,target:describeElement(document.querySelector<HTMLElement>(anchor)!).locator,anchor:path(anchor),position:'inside',html:example.html,css:example.css,js:example.js,
+  refs:Object.fromEntries(Object.entries(refs).map(([name,sel])=>[name,path(sel)]))} as Operation;
+ const r=new Renderer(root,()=>{});let w=createWorkflow(new URL('https://skills.test/'));w=addOperation(w,w.entry,op);
+ expect(r.reconcile(w,w.entry)).toEqual([]);
+ const host=document.querySelector<HTMLElement>('[data-dx-code]')!;
+ const problems=[...await runChecks(example.checks,{root,press,element:name=>document.querySelector<HTMLElement>(refs[name]),clickable:()=>true}),...await checkGroup(host,press)];
+ expect(r.codeReport()[0].errors).toEqual([]);
+ return {problems,r};
+}
+
+it('join-group: new tabs join the app’s own, one selected at a time',{timeout:30000},async()=>{
+ document.body.innerHTML=readFileSync('tests/fixtures/made-up-my-feedback-metrics.html','utf8');
+ const root=document.querySelector<HTMLElement>('[data-site-root]')!,texts:Record<string,string>={engagement:'Engagement feedback',talk:'Talk time feedback'},tabs=new Map([...root.querySelectorAll<HTMLElement>('.Metric-sc-31')].map(tab=>[tab,tab.dataset.metric!]));
+ root.addEventListener('click',event=>{const tab=(event.target as HTMLElement).closest<HTMLElement>('.Metric-sc-31');const metric=tab&&tabs.get(tab);if(!metric)return;for(const [el] of tabs)el.style.borderBottom='4px solid '+(el===tab?'rgb(123, 41, 255)':'transparent');root.querySelector('.FeedbackText-sc-40')!.textContent=texts[metric];});
+ const {problems}=await run('join-group','.Metrics-sc-30',{content:'.FeedbackText-sc-40'});
+ expect(problems).toEqual([]);
+});
+
+it('mode-from-menu: the menu item turns on a mode with a checkbox per row, and Save relabels the ticked rows',{timeout:30000},async()=>{
+ document.body.innerHTML=readFileSync('tests/fixtures/made-up-my-record-transcript.html','utf8');
+ const {problems}=await run('mode-from-menu','.Card-sc-14v1',{menu:'.Menu-sc-21b',list:'.Transcript-sc-40',appBar:'.FloatingBar-sc-50',menuButton:'.IconButton-sc-77'});
+ expect(problems).toEqual([]);
+});
+
+it('edit-in-place: the text opens an editor',{timeout:30000},async()=>{
+ document.body.innerHTML='<main data-site-root><section class="Clip"><button class="Edit">Edit name</button><div class="Bars">bars</div></section></main>';
+ const {problems}=await run('edit-in-place','.Clip',{editButton:'.Edit'});
+ expect(problems).toEqual([]);
+});
+
+it('add-content: a summary on every repeated item',{timeout:30000},async()=>{
+ document.body.innerHTML='<main data-site-root><div class="Clips">'+[1,2].map(n=>`<article class="Clip-sc-50"><div class="Bars-sc-51">bars ${n}</div><p class="Feedback-sc-52">feedback ${n}</p></article>`).join('')+'</div></main>';
+ const {problems}=await run('add-content','.Clips',{});
+ expect(problems).toEqual([]);expect(document.querySelectorAll('.wx-note')).toHaveLength(2);
+});
+
+it('overlay: an app control opens a dialog that closes',{timeout:30000},async()=>{
+ document.body.innerHTML='<main data-site-root><header class="Top"><button class="Open">Details</button></header></main>';
+ const {problems}=await run('overlay','.Top',{opener:'.Open'});
+ expect(problems).toEqual([]);
+});
+
+it('the checks have teeth: the tabs example without its app-click handling fails both its own checks and Wandel’s',{timeout:30000},async()=>{
+ document.body.innerHTML=readFileSync('tests/fixtures/made-up-my-feedback-metrics.html','utf8');
+ const root=document.querySelector<HTMLElement>('[data-site-root]')!,tabs=[...root.querySelectorAll<HTMLElement>('.Metric-sc-31')];
+ root.addEventListener('click',event=>{const tab=(event.target as HTMLElement).closest<HTMLElement>('.Metric-sc-31');if(!tab||!tabs.includes(tab))return;for(const el of tabs)el.style.borderBottom='4px solid '+(el===tab?'rgb(123, 41, 255)':'transparent');});
+ const example=codeSkills.find(s=>s.id==='join-group')!.example,saved=example.js;
+ example.js=saved.replace(/wandel\.onAppClick\([^\n]*\n/,'');
+ try{const {problems}=await run('join-group','.Metrics-sc-30',{content:'.FeedbackText-sc-40'});
+  expect(problems.join('\n')).toMatch(/tabs look selected/);expect(problems.join('\n')).toMatch(/Wandel’s own test/);}
+ finally{example.js=saved;}
+});

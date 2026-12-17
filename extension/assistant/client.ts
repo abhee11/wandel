@@ -5,7 +5,7 @@ import {conversationHistory,type ChatTurn} from './conversation';
 import {AssistantPlanSchema,PageContextSchema,VisualVerdictSchema,type AssistantPlan,type PageContext} from './schema';
 import {continuesChat,stableNames} from './stableRefs';
 import type {ModelChoice} from '../shared/models';
-import {CodeAnswerSchema,type CodeAnswer,type CodeRequest} from './codeSchema';
+import {CodeAnswerSchema,CodeReviewSchema,type CodeAnswer,type CodeRequest,type CodeReviewRequest} from './codeSchema';
 async function request(path:string,body:BodyInit,contentType:string,signal:AbortSignal,ms?:number){
  return withDeadline(async bounded=>{
  const token=await accountToken();if(bounded.aborted)throw new Error('Request canceled.');const result=await fetch(accountConfig.apiOrigin+'/api/assistant/'+path,{method:'POST',credentials:'omit',headers:{'Content-Type':contentType,Authorization:'Bearer '+token},body,signal:bounded});
@@ -25,9 +25,13 @@ let serverCode=false;
 export const codeMode=()=>{try{const local=localStorage.getItem('wandel:code');return local==='1'||(local!=='0'&&(serverCode||builtWithCode));}catch{return serverCode||builtWithCode;}};
 const builtWithCode=process.env.WANDEL_CODE_DEFAULT==='true';
 /** Code mode: the page as HTML to the AI, one component and its checks back. A component takes longer to write than a plan. */
-export async function codeConversation(input:Omit<CodeRequest,'requestId'|'model'>,signal:AbortSignal):Promise<CodeAnswer>{const model=chosenModel();
+export async function codeConversation(input:Omit<CodeRequest,'requestId'|'model'>,signal:AbortSignal):Promise<CodeAnswer[]>{const model=chosenModel();
  const data=await request('code',JSON.stringify({...(model?{model}:{}),...input,requestId:crypto.randomUUID()}),'application/json',signal,300000);
- return CodeAnswerSchema.parse(data.answer);}
+ return (Array.isArray(data.answers)?data.answers:[data.answer]).map((answer:unknown)=>CodeAnswerSchema.parse(answer));}
+/** The independent screenshot review of a built component; a server without it passes everything. */
+export async function codeReview(input:Omit<CodeReviewRequest,'requestId'|'model'>,signal:AbortSignal):Promise<{pass:boolean;problems:string[]}>{const model=chosenModel();
+ const data=await request('code-review',JSON.stringify({...(model?{model}:{}),...input,requestId:crypto.randomUUID()}),'application/json',signal,120000);
+ return CodeReviewSchema.parse(data.review);}
 const modelKey='wandel:model';
 export const chosenModel=()=>localStorage.getItem(modelKey)||undefined;
 export const chooseModel=(id:string)=>localStorage.setItem(modelKey,id);

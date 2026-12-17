@@ -17,8 +17,8 @@ import {OpenAIAssistant} from '../platform/server/assistant';
 import {Session} from '../extension/content/session';
 import {Repository,BrowserStorage} from '../extension/storage/store';
 import {runRequest} from '../extension/assistant/requestLoop';
-import {planConversation,verifyConversation,setKnowledgeTarget,codeConversation} from '../extension/assistant/client';
-import {runCodeRequest} from '../extension/assistant/codeRequest';
+import {planConversation,verifyConversation,setKnowledgeTarget,codeConversation,codeReview} from '../extension/assistant/client';
+import {runCodeRequest,codeSuits} from '../extension/assistant/codeRequest';
 import {blankCopy,screenPattern} from '../extension/knowledge/blank';
 import {captureCopy} from '../extension/content/duplicate';
 import {setLibrary} from '../extension/knowledge/library';
@@ -173,6 +173,7 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
  const config=configuration({WANDEL_AUTH_MODE:'legacy'},'verification-only-test-pepper-32-characters');
  const app=createPlatform({db,config,ai:new MockAIProvider(),mail:{reset:async()=>{}},assistant:{transcribe:bytes=>provider.transcribe(bytes),plan:input=>provider.plan(pick?{...input,model:pick}:input).catch(error=>{console.error('PLAN_ERROR',error instanceof Error?error.stack:String(error));throw error;}),
   // REPLAY_CODE=1 runs the case in code mode: the AI writes one component and its checks.
+  codeReview:input=>provider.codeReview(pick?{...input,model:pick}:input),
   code:input=>provider.code(pick?{...input,model:pick}:input).then(answer=>{if(process.env.TRACE_OUT)writeFileSync(process.env.TRACE_OUT+'.answer'+(input.previous?'-fix':'')+'-'+Date.now()+'.json',JSON.stringify({answer,problems:input.previous?.problems},null,2));log({code:answer.status,title:answer.component.title,html:answer.component.html.length,js:answer.component.js.length,checks:answer.checks.length,fix:!!input.previous,problems:input.previous?.problems});return answer;}).catch(error=>{console.error('CODE_ERROR',error instanceof Error?error.stack:String(error),(error as any)?.rejectedPlan?.slice?.(0,1500));throw error;})}});
  const cookie=(await app.handle(new Request(config.origin+'/api/auth/signup',{method:'POST',headers:{Origin:config.origin,'Content-Type':'application/json'},body:JSON.stringify({email:'replay@example.test',password:'synthetic-test-password-123'})}))).headers.get('set-cookie')!.split(';')[0];
  const trace:unknown[]=[];const log=(x:unknown)=>{trace.push(x);writeFileSync(process.env.TRACE_OUT||'/dev/null',JSON.stringify(trace,null,2));};
@@ -214,7 +215,7 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
   let waiting=false;
   // As the panel does before each request: the team App knowledge for this app and screen.
   setKnowledgeTarget(knowledgeTeam?{team:knowledgeTeam,origin:'https://replay.test',pattern:screenPattern(url)}:null);
-  const run=process.env.REPLAY_CODE==='1'?(io:Parameters<typeof runRequest>[0])=>runCodeRequest({...io,codeConversation}):runRequest;
+  const run=process.env.REPLAY_CODE==='1'&&(followUp&&recordTurn?!!(followUp as {code?:boolean}).code:codeSuits(value))?(io:Parameters<typeof runRequest>[0])=>runCodeRequest({...io,codeConversation,codeReview,candidates:process.env.REPLAY_CANDIDATES==='1'?1:2}):runRequest;
   try{({waiting}=await run({learn:page=>{void learnFrom(page,url,'https://replay.test');},bridge,context:async(inspect,instruction)=>(await bridge.send({type:'assistantContext',chat:true,...(inspect?{inspect}:{}),...(instruction?{instruction}:{})} as Command)).assistant!.context!,
    capture:async()=>undefined,planConversation:(...args)=>planConversation(...args).then(plan=>{const page=args[1];log({plan:plan.status,views:page.views.map(v=>v.title.slice(0,30)+' '+(v.route||'')+(v.id===page.stateId?' (here)':'')),opens:plan.status==='open'?page.elements.find(e=>e.ref===plan.candidates[0])?.name?.slice(0,60):undefined,message:plan.message.slice(0,300),candidates:plan.candidates,actions:plan.actions.map(a=>a.kind+' '+a.targets.join(',')+(a.text?' “'+a.text+'”':'')+(a.resultRef?' → '+a.resultRef:'')),next:plan.next});return plan;}),verifyConversation:(...args)=>verifyConversation(...args),
    talkContext:page=>page,workflow:()=>session.snapshot().workflow,setProgress:t=>log({progress:t}),setMessage:t=>{replies.push(t);log({message:t});},

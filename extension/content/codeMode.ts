@@ -141,3 +141,98 @@ export async function runChecks(js:string,hooks:CheckHooks,timeout=30000):Promis
  finally{box.dispose();}
  return [...new Set(problems)].slice(0,8);
 }
+
+/** The computed styles that matter for matching a look, as short text. */
+const lookProps=['display','position','color','background-color','background-image','font-family','font-size','font-weight','line-height','letter-spacing','text-transform','text-decoration-line','border-top','border-right','border-bottom','border-left','border-radius','box-shadow','padding','margin','gap','width','height','opacity','cursor','flex-direction','align-items','justify-content'];
+const defaults=new Set(['none','normal','auto','0px','static','visible','0px none rgb(0, 0, 0)','rgba(0, 0, 0, 0)','1']);
+export function lookOf(el:Element){const css=el.ownerDocument.defaultView!.getComputedStyle(el);return lookProps.map(name=>[name,css.getPropertyValue(name)] as const).filter(([,value])=>value&&!defaults.has(value)).map(([name,value])=>`${name}:${value}`).join(';');}
+
+export type ExploreStep={tool:'inspect'|'click'|'run';ref:string;js:string};
+export type ExploreHooks={root:HTMLElement;refs:Map<string,HTMLElement>;press:(el:HTMLElement)=>Promise<void>};
+const risky=/\b(delete|remove|send|submit|save|publish|post|pay|buy|purchase|confirm|sign ?out|log ?out|archive|invite|share|upload|generate)\b/i;
+/** Runs the AI's exploring steps and says what each found, in words and short HTML. */
+export async function explore(steps:ExploreStep[],hooks:ExploreHooks):Promise<{tool:ExploreStep['tool'];ref:string;js:string;result:string}[]>{
+ const out=[];
+ for(const step of steps.slice(0,6)){
+  let result='';
+  try{result=await exploreOne(step,hooks);}catch(error){result='Error: '+(error instanceof Error?error.message:String(error));}
+  out.push({...step,result:result.slice(0,6000)});
+ }
+ return out;
+}
+async function exploreOne(step:ExploreStep,{root,refs,press}:ExploreHooks):Promise<string>{
+ const target=step.ref?refs.get(step.ref.trim()):undefined;
+ if(step.tool!=='run'&&(!target||!target.isConnected))return `“${step.ref}” isn’t on the page any more.`;
+ if(step.tool==='inspect'){
+  const el=target!,page=pageForAI(el,{budget:5000});
+  const looks=[el,...el.querySelectorAll('*')].slice(0,40).map(node=>{const w=[...page.refs].find(([,n])=>n===node)?.[0];return w?`${w} ${node.tagName.toLowerCase()}: ${lookOf(node)}`:'';}).filter(Boolean);
+  return `HTML:\n${page.html}\n\nComputed styles:\n${looks.join('\n')}`;
+ }
+ if(step.tool==='click'){
+  const el=target!,label=(el.getAttribute('aria-label')||el.textContent||'').replace(/\s+/g,' ').trim().slice(0,80);
+  if(el.closest('a[href],[type=submit],form button:not([type=button])'))return `Not clicked: “${label}” is a link or submits a form.`;
+  if(risky.test(label))return `Not clicked: “${label}” may change real data.`;
+  if(el.closest('[data-dx-code]'))return 'Not clicked: that is a Wandel component; explore the app’s own controls.';
+  const changes:string[]=[];const describe=(node:Node)=>{const e=node instanceof Element?node:node.parentElement;if(!e)return '?';const w=[...refs].find(([,n])=>n===e)?.[0];return `${w||e.tagName.toLowerCase()+(e.className&&typeof e.className==='string'?'.'+e.className.split(/\s+/)[0]:'')} “${(e.textContent||'').replace(/\s+/g,' ').trim().slice(0,40)}”`;};
+  const watched=new Map<Element,string>();for(const node of [root,...root.querySelectorAll("*")].slice(0,1500))watched.set(node,lookOf(node));
+  const shownBefore=new Map([...watched.keys()].map(node=>[node,(node as HTMLElement).offsetParent!==null||getComputedStyle(node).display!=='none']));
+  const observer=new MutationObserver(records=>{for(const r of records){if(changes.length>40)return;
+   if(r.type==='attributes'&&r.attributeName!=='style')changes.push(`${describe(r.target)}: ${r.attributeName} became ${JSON.stringify((r.target as Element).getAttribute(r.attributeName!))}`);
+   if(r.type==='characterData')changes.push(`${describe(r.target)}: text became ${JSON.stringify((r.target.textContent||'').slice(0,160))}`);
+   if(r.type==='childList'){for(const n of r.addedNodes)if(n.nodeType===1||n.textContent?.trim())changes.push(`${describe(r.target)}: added ${n.nodeType===1?(n as Element).tagName.toLowerCase():'text'} ${JSON.stringify((n.textContent||'').replace(/\s+/g,' ').trim().slice(0,120))}`);for(const n of r.removedNodes)if(n.nodeType===1||n.textContent?.trim())changes.push(`${describe(r.target)}: removed ${JSON.stringify((n.textContent||'').replace(/\s+/g,' ').trim().slice(0,80))}`);}
+  }});
+  observer.observe(root,{subtree:true,attributes:true,characterData:true,childList:true});
+  await press(el);observer.disconnect();
+  for(const [node,before] of watched){if(!node.isConnected)continue;const after=lookOf(node);if(after!==before){const a=new Map(before.split(';').map(x=>x.split(/:(.*)/s) as [string,string])),b=new Map(after.split(';').map(x=>x.split(/:(.*)/s) as [string,string]));
+    const diff=[...new Set([...a.keys(),...b.keys()])].filter(k=>k&&a.get(k)!==b.get(k)).map(k=>`${k} ${a.get(k)??'default'} → ${b.get(k)??'default'}`);if(diff.length)changes.push(`${describe(node)} style: ${diff.join(', ')}`);}
+   const nowShown=(node as HTMLElement).offsetParent!==null||getComputedStyle(node).display!=='none';if(nowShown!==shownBefore.get(node))changes.push(`${describe(node)} ${nowShown?'appeared':'was hidden'}`);}
+  return `Clicked “${label}”. ${changes.length?'What changed:\n'+[...new Set(changes)].slice(0,40).join('\n'):'Nothing on the page changed.'}`;
+ }
+ // run: a read-mostly script in the component sandbox; anything it changes is undone straight after.
+ const box=createSandbox('explore-'+crypto.randomUUID().slice(0,8),root.ownerDocument),view=root.ownerDocument.defaultView!;
+ let value:unknown,logs:string[]=[];
+ try{box.run(`__out((function(){\n${step.js}\n})());`,{document:box.wrap(root.ownerDocument),getComputedStyle:(el:unknown)=>{const node=box.unwrap(el);if(!(node instanceof Element))throw new TypeError('getComputedStyle needs an element.');const css=view.getComputedStyle(node);return new Proxy({},{get:(_,key)=>typeof key==='string'?(key==='getPropertyValue'?(name:unknown)=>css.getPropertyValue(String(name)):(css as unknown as Record<string,unknown>)[key]):undefined});},
+  console:{log:(...args:unknown[])=>{logs.push(args.map(String).join(' ').slice(0,300));}},__out:(v:unknown)=>{value=v;}});}
+ finally{box.dispose();}
+ const plain=(v:unknown,depth=0):unknown=>{const raw=box.unwrap(v);if(raw instanceof Element)return `<${raw.tagName.toLowerCase()}> “${(raw.textContent||'').replace(/\s+/g,' ').trim().slice(0,60)}”`;if(Array.isArray(v)&&depth<3)return v.slice(0,60).map(x=>plain(x,depth+1));if(v&&typeof v==='object'&&depth<3)return Object.fromEntries(Object.entries(v).slice(0,60).map(([k,x])=>[k,plain(x,depth+1)]));return v;};
+ let text:string;try{text=JSON.stringify(plain(value),null,1)??'undefined';}catch{text=String(value);}
+ return `Returned: ${text}${logs.length?'\nLogged:\n'+logs.join('\n'):''}`;
+}
+
+/** How an item looks for "is it the selected one": its own and its children's borders, colours, weight and marks. */
+function selectionLook(el:Element){
+ const css=(node:Element)=>{const c=node.ownerDocument.defaultView!.getComputedStyle(node);return [c.borderBottomColor,c.borderBottomWidth,c.borderBottomStyle,c.backgroundColor,c.color,c.fontWeight,c.boxShadow,c.textDecorationLine,c.opacity,(node as HTMLElement).style?.borderBottom||''].join('|');};
+ return [el.getAttribute('aria-selected')||'',el.getAttribute('aria-current')||'',css(el),...[...el.children].slice(0,6).map(css)].join('/');
+}
+/** The selectable group a component joined: the app's items beside it that look alike, one of them looking selected, plus the component's own items of the same kind. */
+export function groupAround(host:HTMLElement):{app:HTMLElement[];mine:HTMLElement[]}|null{
+ const container=host.parentElement;if(!container)return null;
+ const app=[...container.children].filter((el):el is HTMLElement=>el!==host&&el instanceof HTMLElement&&!el.closest('[data-dx-code]')&&!el.matches('a[href],[type=submit]'));
+ // Items of one kind share their structural class (styled-components add a per-item hash class after it, so only the first counts) and their role.
+ const key=(el:Element)=>el.tagName+'.'+(el.classList[0]||'')+'.'+(el.getAttribute('role')||'');
+ const kinds=new Map<string,HTMLElement[]>();for(const el of app){const list=kinds.get(key(el))||[];list.push(el);kinds.set(key(el),list);}
+ const peers=[...kinds.values()].sort((a,b)=>b.length-a.length)[0]||[];
+ if(peers.length<2&&!(peers.length===1&&peers[0].matches('[role=tab],[aria-selected]')))return null;
+ const mine=[...host.children].filter((el):el is HTMLElement=>el instanceof HTMLElement&&(el.matches('button,[role=tab],[tabindex]')||getComputedStyle(el).cursor==='pointer'||el.tagName===peers[0].tagName));
+ if(!mine.length)return null;
+ // A selection group: a tab role, or one item (the app's or the component's) looks different from the rest right now.
+ const all=[...peers,...mine],looks=all.map(selectionLook),tabby=peers.some(el=>el.matches('[role=tab],[aria-selected]'));
+ const odd=looks.filter(look=>looks.filter(other=>other===look).length===1).length;
+ if(!tabby&&!(odd>=1&&odd<=2))return null;
+ return {app:peers,mine};
+}
+/** Wandel's own test of a component that joined a group. Each item's selected look is what it looks like right after it is clicked;
+ * then, clicking each item in turn, no other item may still look that way, and every item must look different when not selected. */
+export async function checkGroup(host:HTMLElement,press:(el:HTMLElement)=>Promise<void>):Promise<string[]>{
+ const group=groupAround(host);if(!group)return [];
+ const items=[...group.mine,...group.app],name=(el:HTMLElement)=>`“${(el.textContent||'').replace(/\s+/g,' ').trim().slice(0,40)}”`,problems:string[]=[];
+ const on=new Map<HTMLElement,string>(),off=new Map<HTMLElement,string>();
+ for(const item of items){if(!item.isConnected)continue;await press(item);on.set(item,selectionLook(item));}
+ for(const item of items){if(!item.isConnected)continue;await press(item);
+  const still=items.filter(other=>other!==item&&other.isConnected&&selectionLook(other)===on.get(other));
+  for(const other of items)if(other!==item&&!off.has(other))off.set(other,selectionLook(other));
+  if(still.length)problems.push(`Wandel’s own test: after clicking ${name(item)}, ${still.map(name).join(' and ')} still look${still.length===1?'s':''} selected; only the clicked item should.`);
+  if(problems.length>=3)break;}
+ for(const item of items)if(off.has(item)&&off.get(item)===on.get(item))problems.push(`Wandel’s own test: clicking ${name(item)} doesn’t make it look selected.`);
+ return [...new Set(problems)].slice(0,4);
+}

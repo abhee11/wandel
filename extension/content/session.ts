@@ -47,7 +47,7 @@ import { PageEditor } from './pageEditor';
 import { editableText } from './text';
 import { textAlignment } from './textAlignment';
 import { Renderer } from './renderer';
-import {pageForAI,componentOperation,componentsOn,withComponent,runChecks} from './codeMode';
+import {pageForAI,componentOperation,componentsOn,withComponent,runChecks,checkGroup,explore} from './codeMode';
 import { describe, resolve, stableLocator } from './locator';
 export class Session {
   private destroyed=false;
@@ -678,9 +678,17 @@ export class Session {
 
     if(c.type==='checkpointDraft'){await this.checkpoint();if(c.navigating){clearTimeout(this.draftTimer);this.navigating=true;}return this.snapshot();}
     if(c.type==='cancelWorkflowNavigation'){if(this.workflow.id===c.workflowId)this.navigating=false;return this.snapshot();}
-    if(c.type==='codeContext'||c.type==='codeApply'){
+    if(c.type==='codeContext'||c.type==='codeApply'||c.type==='codeExplore'){
       if(!assistantEnabled&&!this.options.assistantEnabled)throw new Error('The offline build supports local editing. Open regular Wandel for conversational edits.');
       // Code mode: the AI sees the page as cleaned HTML with the page's styles, and answers with one component.
+    // The AI looking before it builds: elements in detail, real clicks on app controls and what they changed, sandboxed scripts.
+    if(c.type==='codeExplore'){
+      this.interacting=true;
+      const values={...this.replayData};let found:Awaited<ReturnType<typeof explore>>;
+      try{found=await this.renderer.trial(()=>explore(c.steps,{root:this.root,refs:this.codeRefs,press:el=>this.press(el)}));}
+      finally{for(const key of Object.keys(this.replayData))delete this.replayData[key];Object.assign(this.replayData,values);this.render(true);}
+      return {...this.snapshot(),codeExplored:found};
+    }
     if(c.type==='codeContext'){
       const page=pageForAI(this.root,{focus:this.findSelected()});this.codeRefs=page.refs;
       const components=componentsOn(this.workflow,this.stateId).map(op=>({id:op.id,title:op.title,html:op.html,css:op.css,js:op.js,refs:Object.keys(op.refs)}));
@@ -703,7 +711,7 @@ export class Session {
         const region=(host.parentElement?.closest('section,article,main,[role=main],[role=dialog]')||host.parentElement)!;
         const clickable=(el:HTMLElement)=>!el.closest('a[href],[type=submit]')&&(!!el.closest('[data-dx-code]')||region.contains(el)||Object.values(op.refs).some(path=>{try{return !!this.root.querySelector(path)?.contains(el);}catch{return false;}}));
         const values={...this.replayData};
-        try{problems.push(...await this.renderer.trial(()=>runChecks(c.checks,{root:this.root,press:el=>this.press(el),element:name=>{const path=op.refs[name];try{return path?this.root.querySelector<HTMLElement>(path):null;}catch{return null;}},clickable})));}
+        try{problems.push(...await this.renderer.trial(async()=>[...await runChecks(c.checks,{root:this.root,press:el=>this.press(el),element:name=>{const path=op.refs[name];try{return path?this.root.querySelector<HTMLElement>(path):null;}catch{return null;}},clickable}),...await checkGroup(host,el=>this.press(el))]));}
         finally{for(const key of Object.keys(this.replayData))delete this.replayData[key];Object.assign(this.replayData,values);this.render(true);}
         problems.push(...(this.renderer.codeReport().find(report=>report.id===op.id)?.errors||[]).map(error=>'While it ran: '+error));
       }
