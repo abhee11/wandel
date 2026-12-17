@@ -38,7 +38,7 @@ it('mode-from-menu: the menu item turns on a mode with a checkbox per row, and S
  expect(problems).toEqual([]);
 });
 
-it('edit-in-place: the text opens an editor',{timeout:30000},async()=>{
+it('edit-in-place: the app’s Edit makes the text itself editable, with no separate box',{timeout:30000},async()=>{
  document.body.innerHTML='<main data-site-root><section class="Clip"><button class="Edit">Edit name</button><div class="Bars">bars</div></section></main>';
  const {problems}=await run('edit-in-place','.Clip',{editButton:'.Edit'});
  expect(problems).toEqual([]);
@@ -65,4 +65,19 @@ it('the checks have teeth: the tabs example without its app-click handling fails
  try{const {problems}=await run('join-group','.Metrics-sc-30',{content:'.FeedbackText-sc-40'});
   expect(problems.join('\n')).toMatch(/tabs look selected/);expect(problems.join('\n')).toMatch(/Wandel’s own test/);}
  finally{example.js=saved;}
+});
+
+it('Wandel’s own test catches feedback left over from the previously clicked tab',{timeout:30000},async()=>{
+ document.body.innerHTML=readFileSync('tests/fixtures/made-up-my-feedback-metrics.html','utf8');
+ const root=document.querySelector<HTMLElement>('[data-site-root]')!,texts:Record<string,string>={engagement:'Engagement feedback',talk:'Talk time feedback'},tabs=new Map([...root.querySelectorAll<HTMLElement>('.Metric-sc-31')].map(tab=>[tab,tab.dataset.metric!]));
+ root.addEventListener('click',event=>{const tab=(event.target as HTMLElement).closest<HTMLElement>('.Metric-sc-31');const metric=tab&&tabs.get(tab);if(!metric)return;for(const [el] of tabs)el.style.borderBottom='4px solid '+(el===tab?'rgb(123, 41, 255)':'transparent');root.querySelector('.FeedbackText-sc-40')!.textContent=texts[metric];});
+ // Two new tabs, each showing its own panel, but a tab never hides the other's panel: Claude's bug in the matrix.
+ const example=codeSkills.find(s=>s.id==='join-group')!.example,saved={...example};
+ example.html='<div class="Metric-sc-31 wx-tab" data-key="a">A</div><div class="Metric-sc-31 wx-tab" data-key="b">B</div><p class="wx-panel" data-for="a" style="display:none">Panel A</p><p class="wx-panel" data-for="b" style="display:none">Panel B</p>';
+ example.js=`const appTabs=[...document.querySelectorAll('.Metric-sc-31')].filter(t=>!wandel.root.contains(t)),mine=[...wandel.root.querySelectorAll('[data-key]')];
+ for(const t of mine)t.addEventListener('click',()=>{for(const m of mine)m.style.borderBottom='4px solid '+(m===t?'rgb(123, 41, 255)':'rgba(0, 0, 0, 0)');for(const a of appTabs)a.style.borderBottom='4px solid rgba(0, 0, 0, 0)';wandel.el('content').textContent='Mine';wandel.root.querySelector('[data-for='+t.dataset.key+']').style.display='block';});
+ wandel.onAppClick('.Metric-sc-31',el=>{if(!wandel.root.contains(el))for(const m of mine)m.style.borderBottom='4px solid rgba(0, 0, 0, 0)';});`;
+ example.checks='';
+ try{const {problems}=await run('join-group','.Metrics-sc-30',{content:'.FeedbackText-sc-40'});expect(problems.join('\n')).toMatch(/depends on what was clicked before/);}
+ finally{Object.assign(example,saved);}
 });

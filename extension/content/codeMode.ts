@@ -113,7 +113,7 @@ export type CheckHooks={root:HTMLElement;press:(el:HTMLElement)=>Promise<void>;e
 /** Runs the AI's check script with real clicks. Returns what failed, in words the AI can act on. */
 export async function runChecks(js:string,hooks:CheckHooks,timeout=30000):Promise<string[]>{
  if(!js.trim())return [];
- const doc=hooks.root.ownerDocument,box=createSandbox('check-'+crypto.randomUUID().slice(0,8),doc),problems:string[]=[];
+ const doc=hooks.root.ownerDocument,box=createSandbox('check-'+crypto.randomUUID().slice(0,8),doc,{eventsOnComponents:true}),problems:string[]=[];
  const view=doc.defaultView!;
  const shownNow=(el:Element|null)=>{if(!el||!el.isConnected)return false;for(let n:Element|null=el;n;n=n.parentElement){const css=view.getComputedStyle(n);if(css.display==='none'||css.visibility==='hidden'||(n as HTMLElement).hidden)return false;}return true;};
  const describe=(el:Element|null)=>el?`“${(el.textContent||el.getAttribute('aria-label')||el.tagName).replace(/\s+/g,' ').trim().slice(0,60)}”`:'(nothing)';
@@ -134,7 +134,7 @@ export async function runChecks(js:string,hooks:CheckHooks,timeout=30000):Promis
  try{
   box.run(`__done((async()=>{\n${js}\n})());`,{document:box.wrap(doc),check,__done:(promise:unknown)=>{done=promise as Promise<unknown>;},console:{log(){},warn(){},error(){}},
    getComputedStyle:(el:unknown)=>{const node=box.unwrap(el);if(!(node instanceof Element))throw new TypeError('getComputedStyle needs an element.');const css=view.getComputedStyle(node);return new Proxy({},{get:(_,key)=>typeof key==='string'?(key==='getPropertyValue'?(name:unknown)=>css.getPropertyValue(String(name)):(css as unknown as Record<string,unknown>)[key]):undefined});},
-   setTimeout:(fn:unknown,ms:unknown)=>box.setTimer('timeout',fn,ms),clearTimeout:box.clearTimer});
+   setTimeout:(fn:unknown,ms:unknown)=>box.setTimer('timeout',fn,ms),clearTimeout:box.clearTimer,...eventConstructors(view)});
   let timer:ReturnType<typeof setTimeout>|undefined;
   await Promise.race([Promise.resolve(done),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('The checks took longer than 30 seconds; check fewer combinations.')),timeout);})]).finally(()=>clearTimeout(timer));
  }catch(error){problems.push(`The check script failed: ${error instanceof Error?error.message:String(error)}`.slice(0,300));}
@@ -147,6 +147,12 @@ const lookProps=['display','position','color','background-color','background-ima
 const defaults=new Set(['none','normal','auto','0px','static','visible','0px none rgb(0, 0, 0)','rgba(0, 0, 0, 0)','1']);
 export function lookOf(el:Element){const css=el.ownerDocument.defaultView!.getComputedStyle(el);return lookProps.map(name=>[name,css.getPropertyValue(name)] as const).filter(([,value])=>value&&!defaults.has(value)).map(([name,value])=>`${name}:${value}`).join(';');}
 
+/** Event constructors for sandboxed code: events can be fired on Wandel's own elements (the sandbox refuses the app's). */
+export function eventConstructors(view:Window){
+ const make=(Kind:typeof Event)=>function(type:unknown,init?:unknown){const options=init&&typeof init==='object'?Object.fromEntries(Object.entries(init).filter(([,v])=>['string','number','boolean'].includes(typeof v))):undefined;return new Kind(String(type),options);};
+ const w=view as unknown as Record<string,typeof Event>;
+ return {Event:make(w.Event),CustomEvent:make(w.CustomEvent||w.Event),InputEvent:make(w.InputEvent||w.Event),KeyboardEvent:make(w.KeyboardEvent||w.Event),MouseEvent:make(w.MouseEvent||w.Event),FocusEvent:make(w.FocusEvent||w.Event)};
+}
 export type ExploreStep={tool:'inspect'|'click'|'run';ref:string;js:string};
 export type ExploreHooks={root:HTMLElement;refs:Map<string,HTMLElement>;press:(el:HTMLElement)=>Promise<void>};
 const risky=/\b(delete|remove|send|submit|save|publish|post|pay|buy|purchase|confirm|sign ?out|log ?out|archive|invite|share|upload|generate)\b/i;
@@ -221,18 +227,32 @@ export function groupAround(host:HTMLElement):{app:HTMLElement[];mine:HTMLElemen
  if(!tabby&&!(odd>=1&&odd<=2))return null;
  return {app:peers,mine};
 }
+/** Text a person can see in an element: hidden descendants don't count. */
+export function visibleText(node:Node,skip?:Set<Node>):string{
+ if(skip?.has(node))return '';
+ if(node.nodeType===3)return node.textContent||'';
+ if(!(node instanceof Element))return '';
+ const css=node.ownerDocument.defaultView!.getComputedStyle(node);if(css.display==='none'||css.visibility==='hidden'||(node as HTMLElement).hidden)return '';
+ return [...node.childNodes].map(child=>visibleText(child,skip)).join(' ');
+}
 /** Wandel's own test of a component that joined a group. Each item's selected look is what it looks like right after it is clicked;
- * then, clicking each item in turn, no other item may still look that way, and every item must look different when not selected. */
+ * then, clicking each item in turn (in the other order), no other item may still look that way, every item must look different
+ * when not selected, and what the section shows after clicking an item must not depend on what was clicked before it. */
 export async function checkGroup(host:HTMLElement,press:(el:HTMLElement)=>Promise<void>):Promise<string[]>{
  const group=groupAround(host);if(!group)return [];
  const items=[...group.mine,...group.app],name=(el:HTMLElement)=>`“${(el.textContent||'').replace(/\s+/g,' ').trim().slice(0,40)}”`,problems:string[]=[];
- const on=new Map<HTMLElement,string>(),off=new Map<HTMLElement,string>();
- for(const item of items){if(!item.isConnected)continue;await press(item);on.set(item,selectionLook(item));}
- for(const item of items){if(!item.isConnected)continue;await press(item);
+ const container=host.parentElement!,region=(container.parentElement?.closest('section,article,main,[role=main],[role=dialog],[role=tabpanel]')||container.parentElement||container) as HTMLElement;
+ // What shows outside the group itself: the content the selected item is meant to bring up.
+ const skip=new Set<Node>(items),content=()=>visibleText(region,skip).replace(/\s+/g,' ').trim();
+ const on=new Map<HTMLElement,string>(),off=new Map<HTMLElement,string>(),shows=new Map<HTMLElement,string>();
+ for(const item of items){if(!item.isConnected)continue;await press(item);on.set(item,selectionLook(item));shows.set(item,content());}
+ for(const item of [...items].reverse()){if(!item.isConnected)continue;await press(item);
   const still=items.filter(other=>other!==item&&other.isConnected&&selectionLook(other)===on.get(other));
   for(const other of items)if(other!==item&&!off.has(other))off.set(other,selectionLook(other));
   if(still.length)problems.push(`Wandel’s own test: after clicking ${name(item)}, ${still.map(name).join(' and ')} still look${still.length===1?'s':''} selected; only the clicked item should.`);
-  if(problems.length>=3)break;}
+  const now=content(),then=shows.get(item);
+  if(then!==undefined&&now!==then)problems.push(`Wandel’s own test: what shows after clicking ${name(item)} depends on what was clicked before it (content left over from another item, or missing).`);
+  if(problems.length>=4)break;}
  for(const item of items)if(off.has(item)&&off.get(item)===on.get(item))problems.push(`Wandel’s own test: clicking ${name(item)} doesn’t make it look selected.`);
- return [...new Set(problems)].slice(0,4);
+ return [...new Set(problems)].slice(0,5);
 }

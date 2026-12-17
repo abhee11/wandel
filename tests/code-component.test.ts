@@ -78,3 +78,9 @@ it('takeOverClick runs instead of the app’s own handling, and the app gets its
  r.reconcile(w,w.entry);document.querySelector<HTMLElement>('[data-metric=talk]')!.click();await tick();expect(shown()).toBe('Taken over');
  r.reset();document.querySelector<HTMLElement>('[data-metric=talk]')!.click();await tick();expect(shown()).toBe(texts.talk);
 });
+
+it('markup keeps hidden and contenteditable, which components use to show and edit',()=>{
+ const r=new Renderer(root,()=>{});let w=createWorkflow(new URL('https://replay.test/groups/1/feedback'));
+ w=addOperation(w,w.entry,{...component(),html:'<div class="bar" hidden>Bar</div><p class="s" contenteditable="plaintext-only">S</p>',js:''} as Operation);r.reconcile(w,w.entry);
+ expect(document.querySelector<HTMLElement>('.bar')!.hidden).toBe(true);expect(document.querySelector('.s')!.getAttribute('contenteditable')).toBe('plaintext-only');
+});

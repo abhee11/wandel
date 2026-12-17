@@ -4,6 +4,7 @@
  * sandbox with a small toolkit for what only Wandel can do: find the app elements it was written against, keep values
  * that survive reloads and share links, and react to the user's clicks on the app's own controls.
  */
+import {eventConstructors} from './codeMode';
 import {createSandbox,type Sandbox} from './codeSandbox';
 import {sanitizeCss,sanitizeMarkup} from './customMarkup';
 
@@ -57,7 +58,7 @@ export function runCode(spec:CodeSpec,target:HTMLElement,hooks:CodeHooks):Runnin
    doc.addEventListener('click',listener,true);appClicks.push([listener,true]);
   },
  };
- const globals={document:box.wrap(doc),wandel,console:{log:log('log'),warn:log('warn'),error:log('error')},
+ const globals={...eventConstructors(doc.defaultView!),document:box.wrap(doc),wandel,console:{log:log('log'),warn:log('warn'),error:log('error')},
   setTimeout:(fn:unknown,ms:unknown)=>box.setTimer('timeout',fn,ms),setInterval:(fn:unknown,ms:unknown)=>box.setTimer('interval',fn,ms),
   clearTimeout:box.clearTimer,clearInterval:box.clearTimer,requestAnimationFrame:(fn:unknown)=>box.setTimer('timeout',fn,16),cancelAnimationFrame:box.clearTimer,
   getComputedStyle:(el:unknown)=>box.wrap(getComputedStyle(box.unwrap(el) as Element))};

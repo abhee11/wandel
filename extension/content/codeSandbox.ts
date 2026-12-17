@@ -71,7 +71,8 @@ function releaseFunctionsFromText(){if(--holders>0||!savedConstructors)return;fo
 /** A blocked spot names itself in the error the AI sees. */
 const refuse=(what:string):never=>{throw new Blocked(what);};
 
-export function createSandbox(id:string,doc:Document=document):Sandbox{
+/** options.eventsOnComponents: a sandbox (the checks) may also click and fire events on any Wandel component's elements, never the app's. */
+export function createSandbox(id:string,doc:Document=document,options:{eventsOnComponents?:boolean}={}):Sandbox{
  const proxies=new WeakMap<object,object>(),targets=new WeakMap<object,object>(),hosted=new WeakMap<Function,Function>();
  const created=new WeakSet<Node>(),createdList:Node[]=[],owners=new WeakMap<object,Element>(),restores:Restore[]=[],snapshots=new WeakMap<Node,Set<string>>();
  const timers=new Map<number,'timeout'|'interval'>(),listeners:[EventTarget,string,EventListener,unknown][]=[],errors:string[]=[];
@@ -140,7 +141,7 @@ export function createSandbox(id:string,doc:Document=document):Sandbox{
     return args;}
    case 'insertAdjacentHTML':{if(el?.tagName==='STYLE')refuse('add to a <style> element');const fragment=cleanMarkup(args[1]);const at=String(args[0]).toLowerCase();
     if(at==='beforebegin')el?.before(fragment);else if(at==='afterend')el?.after(fragment);else if(at==='afterbegin')el?.prepend(fragment);else el?.append(fragment);return SKIP;}
-   case 'click':case 'dispatchEvent':if(isNode(target)&&!mine(target)&&target!==doc as unknown)refuse('click or send events to the app’s own controls; react to the user’s clicks with wandel.onAppClick');return args;
+   case 'click':case 'dispatchEvent':if(isNode(target)&&!mine(target)&&target!==doc as unknown&&!(options.eventsOnComponents&&(target as Node).parentElement?.closest('[data-dx-code]')))refuse('click or send events to the app’s own controls; react to the user’s clicks with wandel.onAppClick');return args;
    case 'addEventListener':case 'removeEventListener':{const fn=args[1];if(typeof fn!=='function'&&!(fn&&typeof fn==='object'))return args;const real=toHost(fn) as EventListener;
     if(key==='addEventListener')listeners.push([target,String(args[0]),real,args[2]]);return [args[0],real,args[2]];}
   }

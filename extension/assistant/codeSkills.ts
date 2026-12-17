@@ -60,17 +60,20 @@ await check.click(rows[1].querySelector('.wx-check'));await check.click(document
 check.expect(check.text(rows[1].querySelector('.Speaker-sc-45'))==='Educator','Save should change the ticked row to Educator.');`}},
  {id:'edit-in-place',title:'Make text editable in place (with the app’s Edit, or its own)',
   when:/\b(edit|editable|rename|change the text|in place|inline)\b/i,
-  guide:`Decide from the user's words whether the app's own control keeps doing what it does: "as well", "also", "too" mean it does, so react with wandel.onAppClick (after the app); "instead", "rather than" mean it doesn't, so use wandel.takeOverClick. If unsure, keep the app's behaviour and add your own way in (a pencil button, or clicking the text itself).
-Editing: swap the text for a textarea or contenteditable element of the same font and size, with Save and Cancel (Enter saves, Escape cancels). Save keeps the new text in wandel.state under a key per item, and on start your script shows saved text.
-Check: start editing, type by setting the field's value, save, and expect the new text; check the app's own control still does its job when it should.`,
-  example:{html:`<p class="wx-summary" tabindex="0">Students met most criteria.</p>`,css:`.wx-summary{cursor:text}.wx-editor{width:100%;font:inherit}`,
-   js:`const p=wandel.root.querySelector('.wx-summary');const saved=wandel.state.get('wx_summary');if(saved)p.textContent=saved;
-function edit(){if(wandel.root.querySelector('.wx-editor'))return;const box=document.createElement('textarea');box.className='wx-editor';box.value=p.textContent;p.style.display='none';p.after(box);box.focus();
- box.addEventListener('keydown',e=>{if(e.key==='Escape'){box.remove();p.style.display='';}if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();save();}});
- function save(){p.textContent=box.value.trim()||p.textContent;wandel.state.set('wx_summary',p.textContent);box.remove();p.style.display='';}
- box.addEventListener('blur',save);}
-p.addEventListener('click',edit);wandel.onAppClick(wandel.el('editButton'),edit);`,
-   checks:`await check.click(document.querySelector('.wx-summary'));const box=document.querySelector('.wx-editor');check.expect(check.shown(box),'Clicking the summary should open an editor.');`}},
+  guide:`Edit the text where it is: make that same element editable (contenteditable="plaintext-only", focus it, put the caret at the end), with a subtle outline while editing. Never swap it for a separate textarea, input or box: people asked for this explicitly ("there shouldn't be a separate box").
+Decide from the user's words whether the app's own control keeps doing what it does: "as well", "also", "too" mean it does, so react with wandel.onAppClick (after the app; if the app opens a dialog, start editing when it closes or right away); "instead", "rather than" mean it doesn't, so use wandel.takeOverClick. If unsure, keep the app's behaviour and add your own way in too (clicking the text itself).
+Finish on Enter, on blur (clicking away), or the same trigger again; Escape puts the old text back. Then remove contenteditable, keep the text in wandel.state under a key per item, and show saved text on start. Only the item whose control was used becomes editable.
+Check: use the control (or click the text), expect the text itself to be editable (it has the contenteditable attribute) and no new input or textarea, change it, click away, and expect the new text and editing off.`,
+  example:{html:`<p class="wx-summary">Students met most criteria.</p>`,css:`.wx-summary[contenteditable]{outline:2px solid #b9a6ff;outline-offset:2px;border-radius:4px}`,
+   js:`const p=wandel.root.querySelector('.wx-summary');const saved=wandel.state.get('wx_summary');if(saved)p.textContent=saved;let before='';
+function edit(){if(p.hasAttribute('contenteditable'))return;before=p.textContent;p.setAttribute('contenteditable','plaintext-only');p.focus();}
+function done(keep){if(!p.hasAttribute('contenteditable'))return;if(!keep)p.textContent=before;p.removeAttribute('contenteditable');wandel.state.set('wx_summary',p.textContent);}
+p.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();done(true);}if(e.key==='Escape')done(false);});
+p.addEventListener('blur',()=>done(true));p.addEventListener('click',edit);
+wandel.onAppClick(wandel.el('editButton'),()=>{if(p.hasAttribute('contenteditable'))done(true);else edit();});`,
+   checks:`await check.click(check.el('editButton'));const p=document.querySelector('.wx-summary');check.expect(p.hasAttribute('contenteditable'),'Edit should make the summary itself editable.');
+check.expect(!document.querySelector('[data-dx-code] textarea,[data-dx-code] input'),'There should be no separate editing box.');
+p.textContent='New summary.';p.dispatchEvent(new Event('blur'));check.expect(!p.hasAttribute('contenteditable')&&check.text(p)==='New summary.','Clicking away should keep the new text and stop editing.');`}},
  {id:'add-content',title:'Add a card, summary, banner or section that matches the page',
   when:/\b(add|put|show|insert|place)\b.*\b(summary|card|banner|section|text|note|panel|message|header|title|label|badge)\b/i,
   guide:`Find the nearest app element of the same kind (a sibling card, the text below the bars the user points at) and copy its look: reuse its classes on your markup, and read its computed font, size, colour and spacing (explore with inspect when the CSS isn't enough). Place it exactly where the user said ("above the bars": before the bars' container, inside the same parent).
