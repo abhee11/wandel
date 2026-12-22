@@ -58,7 +58,7 @@ export async function runCodeRequest(io:CodeIO):Promise<{waiting:boolean}>{
  const look=async()=>{const snapshot=await bridge.send({type:'codeContext'});if(!snapshot.codePage)throw new Error('This page can’t be read for building yet. Reload the tab and try again.');return snapshot.codePage;};
  setProgress('Reading the page…');
  let page=await look();const before=await shot(),appNotes=readAppNotes(page.url);
- const base=()=>({instruction,page,...(history.length?{history}:{}),...(before?{pageScreenshot:before}:{}),...(referenceRef.current?{referenceImage:referenceRef.current}:{}),...(appNotes?{appNotes}:{}),...(io.knowledge?{knowledge:io.knowledge}:{}),canShoot:true,...(shots.length?{exploreImages:shots}:{}),...(turnId?{turnId}:{})});
+ const base=()=>({instruction,page,...(history.length?{history}:{}),...(before?{pageScreenshot:before}:{}),...(referenceRef.current?{referenceImage:referenceRef.current}:{}),...(appNotes?{appNotes}:{}),...(io.knowledge?{knowledge:io.knowledge}:{}),...(before?{canShoot:true}:{}),...(shots.length?{exploreImages:shots}:{}),...(turnId?{turnId}:{})});
  const explored:NonNullable<CodeRequest['explored']>=[],shots:NonNullable<CodeRequest['exploreImages']>=[];let taken=0;
  const ask=async(extra:Partial<CodeRequest>,candidates:1|2)=>{
   // Explore first, as a developer would, until the AI has what it needs.

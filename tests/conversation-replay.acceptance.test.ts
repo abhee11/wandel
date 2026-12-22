@@ -251,6 +251,9 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
    const library=(await post(`/api/knowledge/${team.id}?origin=${encodeURIComponent('https://replay.test')}`,'GET')).components;setLibrary(library);await chooseTeam('https://replay.test',team.id);
    knowledgeTeam=team.id;log({seeded:saved,component:spec.knowledge.name});
   }
+  // REPLAY_TEAM=1: a team already learns this app, so what a working request learned is saved for it and logged below.
+  const api=async(path:string,method='GET',body?:unknown)=>(await app.handle(new Request(config.origin+path,{method,headers:{Origin:config.origin,Cookie:cookie,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}))).json();
+  if(process.env.REPLAY_TEAM==='1'&&!knowledgeTeam){knowledgeTeam=(await api('/api/teams','POST',{name:'Replay team'})).id;await api(`/api/knowledge/${knowledgeTeam}/enable`,'POST',{origin:'https://replay.test'});}
   await load(spec.start);
   for(const step of spec.script){
    if('switchTo' in step){await load(step.switchTo);if((session.snapshot() as any).resumeChoice)await session.dispatch({type:'continueWorkflowHere'});await panelSees();continue;}
@@ -258,6 +261,7 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
    for(let asked=0;asked<3;asked++){while(queue.length)await queue.shift();if(!clarificationRequest.current)break;await submit(spec.answer(clarificationRequest.current.text));}
    while(queue.length)await queue.shift();
   }
+  if(process.env.REPLAY_TEAM==='1'){await new Promise(r=>setTimeout(r,200));log({learned:await api(`/api/knowledge/${knowledgeTeam}?origin=${encodeURIComponent('https://replay.test')}`),builds:db.prepare('SELECT title,html,js FROM knowledge_builds').all()});}
   log({replies,url,owned:[...document.querySelectorAll('[data-dx-owned]')].map(n=>(n.textContent||'').slice(0,80)).slice(0,6)});
   for(const reply of replies)for(const bad of deadEnds)expect(reply,'dead end shown to the user').not.toMatch(bad);
   try{await spec.check({url,root:document.querySelector<HTMLElement>('[data-site-root]')!,session});}finally{log({report});console.log('REPORT\n'+report.join('\n'));}
