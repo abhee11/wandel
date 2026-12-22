@@ -92,7 +92,12 @@ export function createSandbox(id:string,doc:Document=document,options:{eventsOnC
  const keepAttribute=(el:Element,name:string)=>before(el,'@'+name,()=>el.getAttribute(name),value=>value===null?el.removeAttribute(name):el.setAttribute(name,value as string));
  const keepProperty=(el:Element,name:string)=>before(el,'.'+name,()=>(el as any)[name],value=>{(el as any)[name]=value;});
  // App nodes are hidden, never removed or moved: the app still owns them and undo shows them again.
- const hide=(node:Node)=>{if(mine(node))return void (node as ChildNode).remove();if(node.nodeType===1){const el=node as HTMLElement;keepAttribute(el,'style');el.style.setProperty('display','none','important');}else if(node.nodeType===3){const text=node as Text;before(text as unknown as Element,'.data',()=>text.data,value=>{text.data=value;});text.data='';}};
+ const hidden=new WeakMap<Node,{display:string;priority:string}|string>();
+ const hide=(node:Node)=>{if(mine(node))return void (node as ChildNode).remove();if(node.nodeType===1){const el=node as HTMLElement;keepAttribute(el,'style');if(!hidden.has(el))hidden.set(el,{display:el.style.getPropertyValue('display'),priority:el.style.getPropertyPriority('display')});el.style.setProperty('display','none','important');}else if(node.nodeType===3){const text=node as Text;before(text as unknown as Element,'.data',()=>text.data,value=>{text.data=value;});if(text.data)hidden.set(text,text.data);text.data='';}};
+ /** An app node the code hid shows again, unless the app has written something new there since. */
+ const reveal=(node:Node)=>{const was=hidden.get(node);if(was===undefined)return;hidden.delete(node);if(typeof was==='string'){if(!(node as Text).data)(node as Text).data=was;return;}const style=(node as HTMLElement).style;if(was.display)style.setProperty('display',was.display,was.priority);else style.removeProperty('display');};
+ // Hiding removes the code's own nodes from the list being walked, so it always walks a copy.
+ const hideChildren=(el:Element,except:unknown[]=[])=>{for(const node of [...el.childNodes])if(!except.includes(node))hide(node);};
  const appNode=(value:unknown)=>isNode(value)&&value.isConnected&&!mine(value);
  const checkStyleText=(css:string)=>{if(unsafeValue.test(css))refuse('load images, fonts or files from a web address in styles');return css;};
  const insertable=(node:unknown,where:string)=>{
@@ -132,12 +137,17 @@ export function createSandbox(id:string,doc:Document=document,options:{eventsOnC
     return args;
    case 'append':case 'prepend':case 'appendChild':case 'insertBefore':case 'before':case 'after':case 'insertAdjacentElement':case 'replaceChildren':case 'replaceWith':case 'replaceChild':case 'removeChild':{
     if(el&&el.tagName==='STYLE')refuse('add to a <style> element; set its textContent instead');
+    // Code that saved an app element's children and puts them back: they never left, so they show again where they are.
+    if(el&&!mine(el)&&['append','prepend','appendChild','insertBefore','replaceChildren'].includes(key)){
+     const back=(key==='insertBefore'?[args[0]]:args).filter(node=>appNode(node)&&(node as Node).parentNode===el) as Node[];
+     if(back.length){const rest=args.filter(node=>!back.includes(node as Node));for(const node of rest)insertable(node,key);if(key==='replaceChildren')hideChildren(el,back);back.forEach(reveal);if(key!=='insertBefore'&&rest.length)(key==='prepend'?el.prepend(...rest as Node[]):el.append(...rest as Node[]));return SKIP;}
+    }
     const nodes=key==='insertBefore'||key==='replaceChild'?[args[0]]:key==='insertAdjacentElement'?[args[1]]:key==='removeChild'?[]:args;
     for(const node of nodes)insertable(node,key);
     if(key==='removeChild'&&appNode(args[0])){hide(args[0] as Node);return SKIP;}
     if(key==='replaceChild'&&appNode(args[1])){const old=args[1] as Node;old.parentNode?.insertBefore(args[0] as Node,old);hide(old);return SKIP;}
     if(key==='replaceWith'&&el&&!mine(el)){el.after(...args as Node[]);hide(el);return SKIP;}
-    if(key==='replaceChildren'&&el&&!mine(el)){el.childNodes.forEach(hide);el.append(...args as Node[]);return SKIP;}
+    if(key==='replaceChildren'&&el&&!mine(el)){hideChildren(el);el.append(...args as Node[]);return SKIP;}
     return args;}
    case 'insertAdjacentHTML':{if(el?.tagName==='STYLE')refuse('add to a <style> element');const fragment=cleanMarkup(args[1]);const at=String(args[0]).toLowerCase();
     if(at==='beforebegin')el?.before(fragment);else if(at==='afterend')el?.after(fragment);else if(at==='afterbegin')el?.prepend(fragment);else el?.append(fragment);return SKIP;}
@@ -167,9 +177,9 @@ export function createSandbox(id:string,doc:Document=document,options:{eventsOnC
    if(key.startsWith('on')&&typeof value!=='function'&&value!==null)refuse('add event handlers as text; use addEventListener');
    if(addressing.has(key.toLowerCase())&&!(key==='src'&&imageData.test(String(value))))refuse(`set ${key} (it loads a web address)`);
    if(markupProps.has(key)){if(key==='outerHTML'&&!mine(el))refuse('replace the app’s own elements; hide them and add your own');if(el.tagName==='STYLE')refuse('write HTML into <style>');
-    if(!mine(el))el.childNodes.forEach(hide);else el.replaceChildren();if(key==='innerHTML')el.append(cleanMarkup(value));else{const fragment=cleanMarkup(value);el.replaceWith(fragment);}return 'done';}
+    if(!mine(el))hideChildren(el);else el.replaceChildren();if(key==='innerHTML')el.append(cleanMarkup(value));else{const fragment=cleanMarkup(value);el.replaceWith(fragment);}return 'done';}
    if(textProps.has(key)&&target instanceof Element){if(el.tagName==='STYLE'){el.textContent=sanitizeCss(String(value??''));return 'done';}
-    if(!mine(el)){el.childNodes.forEach(hide);const text=doc.createTextNode(String(value??''));own(text);el.append(text);return 'done';}return 'set';}
+    if(!mine(el)){hideChildren(el);const text=doc.createTextNode(String(value??''));own(text);el.append(text);return 'done';}return 'set';}
    if(key==='style'){checkStyleText(String(value??''));keepAttribute(el,'style');}else if(key==='className')keepAttribute(el,'class');else keepProperty(el,key);
    return 'set';
   }

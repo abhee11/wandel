@@ -81,7 +81,7 @@ export async function runCodeRequest(io:CodeIO):Promise<{waiting:boolean}>{
    page=await look();
   }
  };
- let id='';
+ let id='',facts:string[]=[];
  // Goes through the component's main clicks again, with a picture after each; the page is put back at the end.
  const stepShots=async()=>{
   const steps:CodeReviewRequest['steps']=[];
@@ -92,10 +92,10 @@ export async function runCodeRequest(io:CodeIO):Promise<{waiting:boolean}>{
   return steps;
  };
  // Places one answer, tries it every way Wandel can, and returns what's wrong with it.
- const attempt=async(reply:CodeAnswer):Promise<string[]>=>{
+ const attempt=async(reply:CodeAnswer,token:string):Promise<string[]>=>{
   const component={...reply.component,replaces:reply.component.replaces||id};
   let problems:string[];
-  try{const result=await bridge.send({type:'codeApply',answer:component,checks:reply.checks,token:crypto.randomUUID()});id=result.codeResult?.id||id;problems=result.codeResult?.problems||[];}
+  try{const result=await bridge.send({type:'codeApply',answer:component,checks:reply.checks,token});id=result.codeResult?.id||id;facts=result.codeResult?.facts||facts;problems=result.codeResult?.problems||[];}
   catch(error){problems=[error instanceof Error?error.message:'It couldn’t be placed on the page.'];}
   if(!problems.length&&before&&io.codeReview){
    setProgress('Checking how it looks…');const after=await shot();
@@ -103,26 +103,29 @@ export async function runCodeRequest(io:CodeIO):Promise<{waiting:boolean}>{
   }
   return problems;
  };
- let best:{reply:CodeAnswer;problems:string[]}|null=null,previous:CodeRequest['previous'];
+ let best:{reply:CodeAnswer;problems:string[];token:string}|null=null,previous:CodeRequest['previous'];
  for(let round=0;round<=CODE_FIX_ROUNDS;round++){
   setProgress(round?'Fixing what didn’t work…':'Designing it…');
   const replies=await ask(previous?{previous}:{},io.candidates??2);if(!replies)return {waiting:false};
   const first=replies[0];
-  if(first.status==='question'){clarificationRequest.current={text:instruction,id:userId,scope:origin,code:true} as typeof clarificationRequest.current;answer([first.message.trim(),first.question.trim()].filter(Boolean).join('\n\n'));return {waiting:true};}
+  if(first.status==='question'){clarificationRequest.current={text:instruction,id:userId,scope:origin,code:true} as typeof clarificationRequest.current;{const said=first.message.trim(),asked=first.question.trim();answer(!asked||said.includes(asked)?said:asked.includes(said)?asked:said+'\n\n'+asked);}return {waiting:true};}
   if(first.status!=='component'){answer(first.message||'I looked, but couldn’t build this. Tell me more about what you want.');pending.current='';return {waiting:false};}
   applying();
   for(const [index,reply] of replies.entries()){
    setProgress(round?'Trying the fix…':index?'Trying another way…':'Building it and trying it…');
-   const problems=await attempt(reply);if(!current())return {waiting:false};
-   if(!best||problems.length<best.problems.length)best={reply,problems};
+   const token=crypto.randomUUID(),tried=id,problems=await attempt(reply,token);if(!current())return {waiting:false};
+   // An answer that couldn't be placed is never the best while another one is on the page.
+   if(id&&(!best||problems.length<best.problems.length)&&(tried!==id||!problems.some(p=>/no longer on the page|isn’t on the page it was shown/.test(p))))best={reply,problems,token};else if(!best)best={reply,problems,token};
    if(!problems.length){onSave();pending.current='';answer(reply.message,true);void keepLearned(io,page.url,reply);return {waiting:false};}
   }
   if(round===CODE_FIX_ROUNDS)break;
+  // The next fix starts from the version its problems are about.
+  if(id)await bridge.send({type:'codeRestore',token:best!.token}).catch(()=>{});
   page=await look();
-  previous={answer:{...best!.reply,component:{...best!.reply.component,replaces:id}},problems:[...(id?[`The component's id is ${id}; answer with replaces "${id}". Element numbers (data-w) are renumbered on every request, so use the ones in the page below.`]:[]),...best!.problems].slice(0,10)};
+  previous={answer:{...best!.reply,component:{...best!.reply.component,replaces:id}},problems:[...(id?[`The component's id is ${id}; answer with replaces "${id}". Element numbers (data-w) are renumbered on every request, so use the ones in the page below.`]:[]),...best!.problems.slice(0,6),...facts.map(fact=>fact.slice(0,400))].slice(0,10)};
  }
  // Still not right after the fixes: the best attempt stays for the user to see, and they hear exactly what doesn't work.
- if(best&&id){await attempt(best.reply).catch(()=>[]);onSave();}
+ if(best&&id){await bridge.send({type:'codeRestore',token:best.token}).catch(()=>{});onSave();}
  pending.current='';
  answer(`${best?.reply.message.trim()||'I built it.'}\n\nI tried it and it isn’t fully working yet: ${(best?.problems||[]).slice(0,2).join(' ')}${id?' You can undo it, or tell me what to change.':''}`,!!id);
  return {waiting:false};

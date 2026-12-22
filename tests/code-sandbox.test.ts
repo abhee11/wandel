@@ -80,3 +80,17 @@ describe('nothing reaches the network or the browser window',()=>{
  it('the page’s own globals and Wandel’s are hidden',()=>{run(`document.getElementById('fb').textContent=[typeof chrome,typeof process,typeof Sval,typeof setTimeout,typeof Math].join();`);expect(document.getElementById('fb')!.textContent).toBe('undefined,undefined,undefined,function,object');});
  it('functions from text work again for the rest of Wandel once the component is gone',()=>{box.dispose();expect((()=>1).constructor('return 2')()).toBe(2);});
 });
+it('replacing what an app element shows clears all of it, and the app’s saved content can be put back',()=>{
+ document.body.innerHTML='<p id="app">App <b style="display: inline;">words</b> here</p><div data-dx-owned="c9"></div>';
+ const p=document.getElementById('app')!,original=p.innerHTML,seen=()=>[...p.childNodes].map(n=>n.nodeType===3?(n as Text).data:(n as HTMLElement).style.display==='none'?'':n.textContent).join('');
+ const box=createSandbox('c9');const run=(js:string)=>box.run(js,{document:box.wrap(document)});
+ const fill=(word:string)=>`p.replaceChildren(...['a','b','c','d'].map(x=>{const n=document.createElement('i');n.textContent='${word}'+x+' ';return n;}));`;
+ run(`const p=document.querySelector('#app'),saved=[...p.childNodes];${fill('one-')}${fill('two-')}`);expect(seen()).toBe('two-a two-b two-c two-d ');
+ run(`document.querySelector('#app').textContent='three';`);expect(seen()).toBe('three');
+ run(`{const p=document.querySelector('#app');${fill('four-')}p.innerHTML='<u>five</u>';}`);expect(seen()).toBe('five');
+ // Saved children go back where they were, hidden style and all; what the app wrote meanwhile wins.
+ run(`{const p=document.querySelector('#app'),saved=[...p.childNodes].filter(n=>n.nodeType===3||n.tagName==='B');p.replaceChildren(...saved);}`);expect(p.innerHTML).toBe(original);
+ run(`{const p=document.querySelector('#app');p.textContent='six';}`);(p.firstChild as Text).data='App changed ';
+ run(`{const p=document.querySelector('#app');p.replaceChildren(...[...p.childNodes].filter(n=>n.nodeType===3&&n.data!=='six'||n.tagName==='B'));}`);expect(seen()).toBe('App changed words here');
+ box.dispose();
+});

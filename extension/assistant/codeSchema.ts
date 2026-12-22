@@ -113,7 +113,7 @@ The app's own elements: you may change their text, styles, classes and attribute
 ## Joining something the app already has
 When you add to a group the app owns (tabs, filters, a menu, steps), the app's code doesn't know your items exist. Your script must make the whole group behave as one:
 - Clicking one of your items selects it and shows its content. Make every one of the app's items in the group look unselected (copy the app's exact selected and unselected looks from the page: compare a selected item with one that isn't), and show your content in the app's content area or yours.
-- When the user then clicks one of the app's items (wandel.onAppClick), unselect yours and put back what you changed, so the app's own selection and content show again.
+- When the user then clicks one of the app's items (wandel.onAppClick), unselect yours and put back what you changed, so the app's own selection and content show again. The app has already drawn the right content for that click, which may differ from what it showed before: only remove yours and unhide its. Never write back a copy of its text saved earlier. Showing your content in your own element beside the app's, and hiding the app's meanwhile, avoids this.
 - Exactly one item looks selected at any moment, and only the content that belongs to it shows. If you show your content in your own element, hide the app's content area while it shows and bring it back when an app item is picked; never leave two pieces of content showing.
 - Your checks prove both after every click: which items look selected, and which content is visible (yours and the app's).
 - Wandel also tests this itself: after you build into a group, it clicks every item, yours and the app's, and fails the change unless exactly the clicked item looks selected.
@@ -129,6 +129,7 @@ ${SHOT_STEP}Explore when it matters; a request whose page tells you everything n
 checks: the body of an async function that tries your component the way a person would, with real clicks through the app's own code, and states what must then be true. Wandel runs it right after placing your component, and sends any failures back to you to fix.
 Available: document, getComputedStyle, setTimeout; check.el(name) for a named app element; await check.click(element); check.shown(element); check.text(element) (its text, whitespace collapsed); check.expect(condition, "what's wrong, in plain words, when false"); await check.wait(ms).
 Cover what the user will do: every control you added, and the combinations that could go wrong (for a group: each item after each other item, the app's included). Keep it under 40 clicks. Find elements fresh after each click. Never click anything that would leave the page, submit or change real data.
+Never guess what the app itself shows after a click on one of its controls: each may show something different. Check only what you saw in the page or by exploring, or that your own content is gone.
 
 # When you're fixing
 If you are told your last component had problems, they come from really running your checks, from Wandel's own tests, or from an independent review of screenshots against your criteria. Fix the cause, return the complete component again with replaces set to its id, and adjust the checks only if they were wrong.`;

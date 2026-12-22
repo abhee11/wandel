@@ -287,7 +287,10 @@ export function groupAround(host:HTMLElement):{app:HTMLElement[];mine:HTMLElemen
  const kinds=new Map<string,HTMLElement[]>();for(const el of app){const list=kinds.get(key(el))||[];list.push(el);kinds.set(key(el),list);}
  const peers=[...kinds.values()].sort((a,b)=>b.length-a.length)[0]||[];
  if(peers.length<2&&!(peers.length===1&&peers[0].matches('[role=tab],[aria-selected]')))return null;
- const mine=[...host.children].filter((el):el is HTMLElement=>el instanceof HTMLElement&&(el.matches('button,[role=tab],[tabindex]')||getComputedStyle(el).cursor==='pointer'||el.tagName===peers[0].tagName));
+ const parts=[...host.children].filter((el):el is HTMLElement=>el instanceof HTMLElement);
+ // The component may also bring a panel for its content. Its items are what a person can click, or what is built like the app's items; only without any does the tag alone decide.
+ const items=parts.filter(el=>el.matches('button,[role=tab],[tabindex]')||getComputedStyle(el).cursor==='pointer'||!!peers[0].classList[0]&&el.classList.contains(peers[0].classList[0])||!!el.querySelector(':scope > button,:scope > [role=button]'));
+ const mine=items.length?items:parts.filter(el=>el.tagName===peers[0].tagName);
  if(!mine.length)return null;
  // A selection group: a tab role, or one item (the app's or the component's) looks different from the rest right now.
  // Looked at two ways: with the item's empty inner parts (a bar element), and its own box alone (the component's items may be built differently inside).
@@ -307,19 +310,43 @@ export function visibleText(node:Node,skip?:Set<Node>):string{
 /** Wandel's own test of a component that joined a group. Each item's selected look is what it looks like right after it is clicked;
  * then, clicking each item in turn (in the other order), no other item may still look that way, every item must look different
  * when not selected, and what the section shows after clicking an item must not depend on what was clicked before it. */
-export async function checkGroup(host:HTMLElement,press:(el:HTMLElement)=>Promise<void>):Promise<string[]>{
+const groupRegion=(container:HTMLElement)=>(container.parentElement?.closest('section,article,main,[role=main],[role=dialog],[role=tabpanel]')||container.parentElement||container) as HTMLElement;
+/** The separate pieces of text a person can see in an element, longer than a label. */
+function passages(node:Node,skip:Set<Node>,out:string[]=[]):string[]{
+ if(skip.has(node))return out;
+ if(node.nodeType===3){const text=(node.textContent||'').replace(/\s+/g,' ').trim();if(text.length>=12)out.push(text);return out;}
+ if(!(node instanceof Element))return out;
+ const css=node.ownerDocument.defaultView!.getComputedStyle(node);if(css.display==='none'||css.visibility==='hidden'||(node as HTMLElement).hidden)return out;
+ node.childNodes.forEach(child=>passages(child,skip,out));return out;
+}
+/** What the app itself shows after each of its items is clicked, with Wandel's changes off: only the text that differs between items. */
+export type AppShows=Map<HTMLElement,string[]>;
+export async function whatAppShows(items:HTMLElement[],press:(el:HTMLElement)=>Promise<void>):Promise<AppShows>{
+ const container=items[0]?.parentElement;if(!container||items.length<2||items.length>8)return new Map();
+ const region=groupRegion(container),seen=new Map<HTMLElement,string[]>();
+ for(const item of items){if(!item.isConnected)return new Map();await press(item);seen.set(item,passages(region,new Set(items)));}
+ const all=[...seen.values()];
+ return new Map([...seen].map(([item,texts])=>[item,[...new Set(texts)].filter(text=>!all.every(other=>other.includes(text))).slice(0,6)]));
+}
+export async function checkGroup(host:HTMLElement,press:(el:HTMLElement)=>Promise<void>,appShows:AppShows=new Map()):Promise<string[]>{
  const group=groupAround(host);if(!group)return [];
+ const wrong=(item:HTMLElement)=>{
+  const own=appShows.get(item);if(!own)return;const now=passages(region,skip),quote=(text:string)=>`“${text.slice(0,90)}${text.length>90?'…':''}”`;
+  const missing=own.find(text=>!now.includes(text)),left=[...appShows].flatMap(([other,texts])=>other===item?[]:texts.filter(text=>!own.includes(text)&&now.includes(text)))[0];
+  if(missing||left)problems.push(`Wandel’s own test: after clicking the app’s ${name(item)}, ${missing?`the app by itself shows ${quote(missing)}, but that isn’t showing`:`${quote(left!)} is showing too, which the app doesn’t show there`}. Leave the app’s own content as it is after its click; don’t write back a copy saved earlier.`);
+ };
  const items=[...group.mine,...group.app],name=(el:HTMLElement)=>`“${(el.textContent||'').replace(/\s+/g,' ').trim().slice(0,40)}”`,problems:string[]=[];
- const container=host.parentElement!,region=(container.parentElement?.closest('section,article,main,[role=main],[role=dialog],[role=tabpanel]')||container.parentElement||container) as HTMLElement;
+ const container=host.parentElement!,region=groupRegion(container);
  // What shows outside the group itself: the content the selected item is meant to bring up.
  const skip=new Set<Node>(items),content=()=>visibleText(region,skip).replace(/\s+/g,' ').trim();
  const on=new Map<HTMLElement,string>(),off=new Map<HTMLElement,string>(),shows=new Map<HTMLElement,string>();
- for(const item of items){if(!item.isConnected)continue;await press(item);on.set(item,selectionLook(item));shows.set(item,content());}
+ for(const item of items){if(!item.isConnected)continue;await press(item);on.set(item,selectionLook(item));shows.set(item,content());wrong(item);}
  // Each item again, straight after one of the other kind (a component item before an app item, and the reverse): where leftovers hide.
  for(const item of [...items].reverse()){if(!item.isConnected)continue;const other=group.mine.includes(item)?group.app.find(el=>el.isConnected):group.mine.find(el=>el.isConnected&&el!==item);if(other)await press(other);await press(item);
   const still=items.filter(other=>other!==item&&other.isConnected&&selectionLook(other)===on.get(other));
   for(const other of items)if(other!==item&&!off.has(other))off.set(other,selectionLook(other));
   if(still.length)problems.push(`Wandel’s own test: after clicking ${name(item)}, ${still.map(name).join(' and ')} still look${still.length===1?'s':''} selected; only the clicked item should.`);
+  wrong(item);
   const now=content(),then=shows.get(item);
   if(then!==undefined&&now!==then){let at=0;while(at<now.length&&now[at]===then[at])at++;const cut=(text:string)=>JSON.stringify(text.slice(Math.max(0,at-30),at+90));
    problems.push(`Wandel’s own test: what shows after clicking ${name(item)} depends on what was clicked before it. One time it showed …${cut(then)}…, another time …${cut(now)}….`);}

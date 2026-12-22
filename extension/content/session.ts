@@ -47,7 +47,7 @@ import { PageEditor } from './pageEditor';
 import { editableText } from './text';
 import { textAlignment } from './textAlignment';
 import { Renderer } from './renderer';
-import {pageForAI,componentOperation,componentsOn,withComponent,runChecks,checkGroup,explore,risky} from './codeMode';
+import {pageForAI,componentOperation,componentsOn,withComponent,runChecks,checkGroup,groupAround,whatAppShows,explore,risky,type AppShows} from './codeMode';
 import type {CodeOperation} from './codeMode';
 import { describe, resolve, stableLocator } from './locator';
 export class Session {
@@ -85,6 +85,8 @@ export class Session {
   private codeScroll:{el:Element;top:number;left:number}[]=[];
   /** The last component that passed, its checks and which of their clicks to photograph; a walk goes through them again. */
   private codeTried:{id:string;checks:string;shots:string[]}|null=null;
+  /** What each attempt of this request placed, by its token, so the best one can come back exactly as it was. */
+  private codePlaced=new Map<string,CodeOperation>();
   /** A walk under way, held at a click while the panel takes a picture. */
   private walk:{next():Promise<string|null>;stop():Promise<void>}|null=null;
   private assistantCheckpoint:{token:string;before:Workflow;stateId:string;dirty:boolean;past:History['past'];future:History['future'];after:string}|null=null;
@@ -537,14 +539,22 @@ export class Session {
   /** Presses an element for real and waits for the page to settle, as a person would before the next click. */
   /** Names a clicked control the same way each time the checks run, though the component may have been drawn again. */
   private clickKey(el:HTMLElement){const own=!!el.closest('[data-dx-code]'),label=(el.getAttribute('aria-label')||el.textContent||'').replace(/\s+/g,' ').trim().slice(0,60)||el.tagName.toLowerCase();return {own,label,key:(own?'own ':'app ')+label};}
+  /** For a component that joined one of the app's groups: what the app shows for each of its own items with the component
+   * off. Only when nothing else on this screen has been changed, since another change may alter that on purpose. */
+  private async appByItself(host:HTMLElement):Promise<AppShows>{
+    const group=groupAround(host);if(!group||group.app.some(el=>el.closest('a[href],[type=submit]')||risky.test(this.clickKey(el).label))||renderLineage(this.workflow,this.stateId).flatMap(state=>state.operations).length!==1)return new Map();
+    this.previewOriginal=true;this.render(true);
+    try{return await whatAppShows(group.app,el=>this.press(el));}catch{return new Map();}
+    finally{this.previewOriginal=false;this.render(true);}
+  }
   /** Everything Wandel tries on a component: the checks the AI wrote, with real clicks through the app's own handlers, then
    * Wandel's group test. Values they set are put back afterwards. */
-  private async tryComponent(op:CodeOperation,host:HTMLElement,checks:string,press:(el:HTMLElement)=>Promise<void>,timeout?:number):Promise<string[]>{
+  private async tryComponent(op:CodeOperation,host:HTMLElement,checks:string,press:(el:HTMLElement)=>Promise<void>,timeout?:number,appShows?:AppShows):Promise<string[]>{
     const region=(host.parentElement?.closest('section,article,main,[role=main],[role=dialog]')||host.parentElement)!;
     const named=(path?:string)=>{try{return path?this.root.querySelector<HTMLElement>(path):null;}catch{return null;}};
     const clickable=(el:HTMLElement)=>!el.closest('a[href],[type=submit]')&&(!!el.closest('[data-dx-code]')||region.contains(el)||Object.values(op.refs).some(path=>!!named(path)?.contains(el)));
     const values={...this.replayData};
-    try{return await this.renderer.trial(async()=>[...await runChecks(checks,{root:this.root,press,element:name=>named(op.refs[name]),clickable},timeout),...await checkGroup(host,press)]);}
+    try{return await this.renderer.trial(async()=>[...await runChecks(checks,{root:this.root,press,element:name=>named(op.refs[name]),clickable},timeout),...await checkGroup(host,press,appShows)]);}
     finally{for(const key of Object.keys(this.replayData))delete this.replayData[key];Object.assign(this.replayData,values);this.render(true);}
   }
   /** Goes through the same clicks again, holding after each one worth a picture until the panel asks for the next. */
@@ -729,7 +739,7 @@ export class Session {
 
     if(c.type==='checkpointDraft'){await this.checkpoint();if(c.navigating){clearTimeout(this.draftTimer);this.navigating=true;}return this.snapshot();}
     if(c.type==='cancelWorkflowNavigation'){if(this.workflow.id===c.workflowId)this.navigating=false;return this.snapshot();}
-    if(c.type==='codeContext'||c.type==='codeApply'||c.type==='codeExplore'||c.type==='codeWalk'){
+    if(c.type==='codeContext'||c.type==='codeApply'||c.type==='codeExplore'||c.type==='codeWalk'||c.type==='codeRestore'){
       if(!assistantEnabled&&!this.options.assistantEnabled)throw new Error('The offline build supports local editing. Open regular Wandel for conversational edits.');
       // Code mode: the AI sees the page as cleaned HTML with the page's styles, and answers with one component.
     // The AI looking before it builds: elements in detail, real clicks on app controls and what they changed, sandboxed scripts.
@@ -752,27 +762,38 @@ export class Session {
       const focus=this.findSelected(),selected=focus?[...page.refs].find(([,el])=>el===focus)?.[0]:undefined;
       return {...this.snapshot(),codePage:{url:this.url.href,title:document.title.slice(0,300),viewport:{width:innerWidth,height:innerHeight},html:page.html,css:page.css,components,...(selected?{selected}:{})}};
     }
+    if(c.type==='codeRestore'){
+      const op=this.codePlaced.get(c.token);if(!op)throw new Error('That version is no longer available.');
+      this.authoring=true;this.projectionActive=true;this.replay=false;this.interacting=true;
+      this.commit(withComponent(this.workflow,this.stateId,op),this.stateId);this.emit();
+      return {...this.snapshot(),codeResult:{id:op.id,problems:[]}};
+    }
     if(c.type==='codeApply'){
       this.authoring=true;this.projectionActive=true;this.replay=false;this.interacting=true;this.picking=false;this.dragging=false;
       const existing=c.answer.replaces?componentsOn(this.workflow,this.stateId).find(op=>op.id===c.answer.replaces):undefined;
       if(c.answer.replaces&&!existing)throw new Error(`There is no component “${c.answer.replaces}” on this screen to change.`);
       const op=componentOperation(c.answer,this.codeRefs,this.root,existing);
+      this.codePlaced.set(c.token,op);if(this.codePlaced.size>12)this.codePlaced.delete(this.codePlaced.keys().next().value!);
       const checkpoint={token:c.token,before:this.workflow,stateId:this.stateId,dirty:this.dirty,past:[...this.history.past],future:[...this.history.future]};
       const known=new Set(this.unresolved);this.codeTried=null;
       this.commit(withComponent(this.workflow,this.stateId,op),this.stateId);
       const problems=this.unresolved.filter(issue=>!known.has(issue)&&/component|script/i.test(issue));
       const host=[...this.root.querySelectorAll<HTMLElement>('[data-dx-code]')].find(el=>el.dataset.dxOwned===op.id);
       if(!problems.length&&!host)problems.push('The component didn’t appear on the page: its place wasn’t found.');
+      let facts:string[]=[];
       if(!problems.length&&host){
+        const appShows=await this.appByItself(host);
+        facts=[...appShows].filter(([,texts])=>texts.length).map(([item,texts])=>`Fact about the app, not a problem: with nothing added, clicking its ${this.clickKey(item).label} shows “${texts[0].slice(0,160)}”. If a check expects something else there, the check is wrong.`).slice(0,4);
+        const placed=[...this.root.querySelectorAll<HTMLElement>('[data-dx-code]')].find(el=>el.dataset.dxOwned===op.id)||host;
         const clicked=new Map<string,boolean>();
-        problems.push(...await this.tryComponent(op,host,c.checks,async el=>{const {key,own}=this.clickKey(el);clicked.set(key,own);await this.press(el);}));
+        problems.push(...await this.tryComponent(op,placed,c.checks,async el=>{const {key,own}=this.clickKey(el);clicked.set(key,own);await this.press(el);},undefined,appShows));
         // Worth a picture: the component's own controls first, then the app's it works with; four at most.
         const own=[...clicked].filter(([,mine])=>mine).map(([key])=>key),app=[...clicked].filter(([,mine])=>!mine).map(([key])=>key);
         this.codeTried={id:op.id,checks:c.checks,shots:[...own.slice(0,app.length?3:4),...app].slice(0,4)};
         problems.push(...(this.renderer.codeReport().find(report=>report.id===op.id)?.errors||[]).map(error=>'While it ran: '+error));
       }
       this.assistantCheckpoint={...checkpoint,after:JSON.stringify(this.workflow)};
-      this.emit();return {...this.snapshot(),codeResult:{id:op.id,problems:[...new Set(problems)].slice(0,8)}};
+      this.emit();return {...this.snapshot(),codeResult:{id:op.id,problems:[...new Set(problems)].slice(0,8),...(facts.length?{facts}:{})}};
     }
     }
     if(c.type.startsWith('assistant')){

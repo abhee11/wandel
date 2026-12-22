@@ -51,6 +51,6 @@ it('catches the tester’s bug: two tabs highlighted after clicking an app tab',
  // The fix rewrites the same component.
  const again=await s.dispatch({type:'codeContext'}) as any;
  const fixed=await s.dispatch({type:'codeApply',answer:{...answer(again.codePage.html,script(true)),replaces:result.codeResult.id,anchor:'',refs:[]},checks,token:'t3'}) as any;
- expect(fixed.codeResult).toEqual({id:result.codeResult.id,problems:[]});expect(document.querySelectorAll('.lp-tab')).toHaveLength(2);
+ expect(fixed.codeResult).toMatchObject({id:result.codeResult.id,problems:[]});expect(document.querySelectorAll('.lp-tab')).toHaveLength(2);
  expect(fixed.workflow.states[0].operations.filter((op:any)=>op.kind==='code')).toHaveLength(1);
 });
