@@ -10,8 +10,8 @@ export const ComponentAnswerSchema=z.object({
  html:z.string().max(40000),css:z.string().max(20000),js:z.string().max(60000),
  refs:z.array(z.object({name:z.string().max(41),ref:z.string().max(20)}).strict()).max(40),
 }).strict();
-/** One look the AI takes at the page before it builds: an element in full detail, a click on an app control and what it changed, or a script run in the sandbox. */
-export const ExploreStepSchema=z.object({tool:z.enum(['inspect','click','run']),ref:z.string().max(20),js:z.string().max(8000)}).strict();
+/** One look the AI takes at the page before it builds: an element in full detail, a click on an app control and what it changed, a script run in the sandbox, or a screenshot. */
+export const ExploreStepSchema=z.object({tool:z.enum(['inspect','click','run','screenshot']),ref:z.string().max(20),js:z.string().max(8000)}).strict();
 export const CodeAnswerSchema=z.object({
  status:z.enum(['component','answer','question','explore']),message:z.string().max(1600),question:z.string().max(600),
  /** What the user asked for, restated as things that must be true; written before the code, and checked against. */
@@ -21,7 +21,7 @@ export const CodeAnswerSchema=z.object({
  /** What it learned about how this app works, kept for the next requests on the same app. */
  notes:z.string().max(1500),
 }).strict();
-export const ExploredSchema=z.object({tool:z.enum(['inspect','click','run']),ref:z.string().max(20),js:z.string().max(8000),result:z.string().max(6000)}).strict();
+export const ExploredSchema=z.object({tool:z.enum(['inspect','click','run','screenshot']),ref:z.string().max(20),js:z.string().max(8000),result:z.string().max(6000)}).strict();
 export type CodeAnswer=z.infer<typeof CodeAnswerSchema>;
 
 const ComponentListSchema=z.array(z.object({id:z.string().max(80),title:z.string().max(120),html:z.string().max(40000),css:z.string().max(20000),js:z.string().max(60000),refs:z.array(z.string().max(41)).max(40)}).strict()).max(20);
@@ -35,6 +35,12 @@ export const CodeRequestSchema=z.object({
  previous:z.object({answer:CodeAnswerSchema,problems:z.array(z.string().max(400)).min(1).max(10)}).strict().optional(),
  /** What the AI's exploring found so far in this request, oldest first. */
  explored:z.array(ExploredSchema).max(24).optional(),
+ /** Screenshots exploring took, oldest first; the matching step in explored names each one. */
+ exploreImages:z.array(z.object({label:z.string().max(200),image:ReferenceImageSchema}).strict()).max(3).optional(),
+ /** This panel can take screenshots while exploring. Older panels refuse an answer that asks for one, so it is only offered when they say so. */
+ canShoot:z.boolean().optional(),
+ /** The team whose App knowledge this app uses; the server checks membership and adds what it knows. */
+ knowledge:z.object({team:z.string().uuid(),origin:z.string().max(300),pattern:z.string().max(300)}).strict().optional(),
  /** No more exploring: build or answer now. */
  mustAnswer:z.boolean().optional(),
  /** What earlier requests learned about this app. */
@@ -50,10 +56,15 @@ const text={type:'string'};
 export const codeOutputSchema={type:'object',additionalProperties:false,required:['status','message','question','criteria','explore','component','checks','notes'],properties:{
  status:{type:'string',enum:['component','answer','question','explore']},message:text,question:text,checks:text,notes:text,
  criteria:{type:'array',items:text},
- explore:{type:'array',items:{type:'object',additionalProperties:false,required:['tool','ref','js'],properties:{tool:{type:'string',enum:['inspect','click','run']},ref:text,js:text}}},
+ explore:{type:'array',items:{type:'object',additionalProperties:false,required:['tool','ref','js'],properties:{tool:{type:'string',enum:['inspect','click','run','screenshot']},ref:text,js:text}}},
  component:{type:'object',additionalProperties:false,required:['title','replaces','anchor','position','html','css','js','refs'],properties:{
   title:text,replaces:text,anchor:text,position:{type:'string',enum:['before','after','inside','prepend']},html:text,css:text,js:text,
   refs:{type:'array',items:{type:'object',additionalProperties:false,required:['name','ref'],properties:{name:text,ref:text}}}}}}};
+
+/** For panels that can't take screenshots while exploring: the same format and rules without that step. */
+export const codeOutputSchemaNoShots={...codeOutputSchema,properties:{...codeOutputSchema.properties,explore:{...codeOutputSchema.properties.explore,items:{...codeOutputSchema.properties.explore.items,properties:{...codeOutputSchema.properties.explore.items.properties,tool:{type:'string',enum:['inspect','click','run']}}}}}};
+const SHOT_STEP=`- {tool:"screenshot", ref:"", js:""}: a picture of the page as it is at that moment, attached when you are asked again. Put it after a click to see what that click brought up (a menu, a dialog, the selected look). With a ref, that element is scrolled into view first. Use it when looks matter and the HTML doesn't settle them. At most 3 are kept.\n`;
+export const codeInstructionsNoShots=()=>codeInstructions.replace(SHOT_STEP,'');
 
 /** The independent review of a built component against the request, from screenshots. */
 export const CodeReviewSchema=z.object({pass:z.boolean(),problems:z.array(z.string().max(300)).max(6)}).strict();
@@ -74,7 +85,7 @@ export const codeInstructions=`You are Wandel, a product designer's prototyping 
 status "explore": you need to look at the page before building (see Exploring). "component": you built or changed something. "answer": the user asked a question, or wants advice, not a change. "question": only when the request truly can't be built without the user's choice; ask one short question. Otherwise make sensible choices and build.
 message: one to three plain sentences to the user about what you built or found, in their words. No code, no selectors, no talk of components or scripts. While exploring, message is "".
 criteria: before writing code, restate what the user asked for as short, testable statements of what must be true when you're done, in the user's terms (for "Edit should also edit the summary": "Edit still opens the app's rename" and "the summary can be edited too"). Read every word: "as well", "also", "keep", "instead", "only". When the user describes which things they mean ("each transcript section (marked with Educator/Participant labels)" means each part that carries such a label, not a larger group around them), name exactly those elements. Your component and your checks must satisfy every one. Give them with every answer, exploring included.
-notes: facts you learned about how this app works that would help on the next request on it (how it marks the selected item, which parts it redraws, what a control does when clicked, class names that matter). Short sentences; "" if nothing new.
+notes: facts you learned about how this app works that would help on the next request on it (how it marks the selected item, which parts it redraws, what a control does when clicked, class names that matter). Short sentences; "" if nothing new. They are kept for later requests by this team, so describe how the app works, never what this page says: no names of people, no quotes from the page.
 explore: your exploring steps when status is "explore"; otherwise [].
 For "answer", "question" and "explore", fill component with empty strings, position "inside" and no refs, and checks "".
 
@@ -112,7 +123,7 @@ Like a developer would, look before you build when the page alone doesn't tell y
 - {tool:"inspect", ref:"w12", js:""}: that element and everything inside it in full detail, with the computed styles that matter (colours, borders, fonts, sizes, spacing, display).
 - {tool:"click", ref:"w12", js:""}: clicks that app control for real, as a person would, and reports what changed on the page: attributes, styles, text, elements shown or hidden. Use it to learn how the app's own tabs, menus and toggles behave. Never on links, submit buttons or anything that saves, sends or deletes; those are refused.
 - {tool:"run", ref:"", js:"return [...document.querySelectorAll('.Tab')].map(t=>getComputedStyle(t).borderBottomColor)"}: runs a script in the same sandbox your component gets (document, getComputedStyle) and returns what it returns, as JSON, with any error. Changes it makes are undone right after.
-Explore when it matters; a request whose page tells you everything needs none. When the request says you must answer now, don't explore.
+${SHOT_STEP}Explore when it matters; a request whose page tells you everything needs none. When the request says you must answer now, don't explore.
 
 # Checks
 checks: the body of an async function that tries your component the way a person would, with real clicks through the app's own code, and states what must then be true. Wandel runs it right after placing your component, and sends any failures back to you to fix.

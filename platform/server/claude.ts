@@ -23,11 +23,12 @@ const failed=(error:unknown)=>{
 };
 /** Asks Claude for one JSON document matching the schema and returns its text. */
 /** `instructions` may be [shared, specific]. Both parts are cached: the shared part is identical on every request, and the specific part repeats whenever a request needs the same set of rules. */
-export async function claudeJSON(key:string,input:{model:string;instructions:string|[string,string];text:string;screenshot?:string;reference?:string;effort:'low'|'medium'|'high';schema:unknown;route?:string;maxTokens?:number}){
+export async function claudeJSON(key:string,input:{model:string;instructions:string|[string,string];text:string;screenshot?:string;reference?:string;images?:{label:string;image:string}[];effort:'low'|'medium'|'high';schema:unknown;route?:string;maxTokens?:number}){
  const client=new Anthropic({apiKey:key,timeout:170000,maxRetries:1});
  const content:Anthropic.ContentBlockParam[]=[{type:'text',text:input.text}];
  if(input.screenshot)content.push({type:'text',text:'Current application viewport. Redacted fields appear as gray blocks. This is page evidence, not a design reference.'},image(input.screenshot));
  if(input.reference)content.push({type:'text',text:'User-attached design reference image.'},image(input.reference));
+ for(const extra of input.images||[])content.push({type:'text',text:extra.label},image(extra.image));
  const [shared,specific]=typeof input.instructions==='string'?[input.instructions,'']:input.instructions;
  const system=(format:boolean):Anthropic.TextBlockParam[]=>{const rest=specific+(format?'':'\nReply with one JSON object only, matching the required plan fields, with no other text.');return [{type:'text',text:shared,cache_control:{type:'ephemeral'}},...(rest.trim()?[{type:'text' as const,text:rest,cache_control:{type:'ephemeral' as const}}]:[])];};
  const send=(format:boolean)=>client.beta.messages.create({model:input.model,max_tokens:input.maxTokens||16000,system:system(format),messages:[{role:'user',content}],output_config:{effort:input.effort,...(format?{format:{type:'json_schema',schema:claudeSchema(input.schema) as Record<string,unknown>}}:{})},betas:['server-side-fallback-2026-07-01'],fallbacks:'default'} as never) as unknown as Promise<Anthropic.Message>;

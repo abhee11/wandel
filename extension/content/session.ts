@@ -47,7 +47,8 @@ import { PageEditor } from './pageEditor';
 import { editableText } from './text';
 import { textAlignment } from './textAlignment';
 import { Renderer } from './renderer';
-import {pageForAI,componentOperation,componentsOn,withComponent,runChecks,checkGroup,explore} from './codeMode';
+import {pageForAI,componentOperation,componentsOn,withComponent,runChecks,checkGroup,explore,risky} from './codeMode';
+import type {CodeOperation} from './codeMode';
 import { describe, resolve, stableLocator } from './locator';
 export class Session {
   private destroyed=false;
@@ -80,6 +81,12 @@ export class Session {
   private selectionFrame:number|undefined;
   /** The elements of the page last shown to the AI in code mode, by the data-w number it saw. */
   private codeRefs=new Map<string,HTMLElement>();
+  /** Where the page was scrolled before exploring or a walk moved it. */
+  private codeScroll:{el:Element;top:number;left:number}[]=[];
+  /** The last component that passed, its checks and which of their clicks to photograph; a walk goes through them again. */
+  private codeTried:{id:string;checks:string;shots:string[]}|null=null;
+  /** A walk under way, held at a click while the panel takes a picture. */
+  private walk:{next():Promise<string|null>;stop():Promise<void>}|null=null;
   private assistantCheckpoint:{token:string;before:Workflow;stateId:string;dirty:boolean;past:History['past'];future:History['future'];after:string}|null=null;
   history=new History(); visits:string[]=[]; unresolved:string[]=[]; library:SavedRecord[]=[];
   private loadedRecord:SavedRecord|null=null;
@@ -528,6 +535,48 @@ export class Session {
     queueMicrotask(()=>{if(!opener.isConnected||opener.getAttribute('aria-expanded')!=='true')return;this.renderer.forwarding=true;try{firePress(opener);}finally{this.renderer.forwarding=false;}});
   }
   /** Presses an element for real and waits for the page to settle, as a person would before the next click. */
+  /** Names a clicked control the same way each time the checks run, though the component may have been drawn again. */
+  private clickKey(el:HTMLElement){const own=!!el.closest('[data-dx-code]'),label=(el.getAttribute('aria-label')||el.textContent||'').replace(/\s+/g,' ').trim().slice(0,60)||el.tagName.toLowerCase();return {own,label,key:(own?'own ':'app ')+label};}
+  /** Everything Wandel tries on a component: the checks the AI wrote, with real clicks through the app's own handlers, then
+   * Wandel's group test. Values they set are put back afterwards. */
+  private async tryComponent(op:CodeOperation,host:HTMLElement,checks:string,press:(el:HTMLElement)=>Promise<void>,timeout?:number):Promise<string[]>{
+    const region=(host.parentElement?.closest('section,article,main,[role=main],[role=dialog]')||host.parentElement)!;
+    const named=(path?:string)=>{try{return path?this.root.querySelector<HTMLElement>(path):null;}catch{return null;}};
+    const clickable=(el:HTMLElement)=>!el.closest('a[href],[type=submit]')&&(!!el.closest('[data-dx-code]')||region.contains(el)||Object.values(op.refs).some(path=>!!named(path)?.contains(el)));
+    const values={...this.replayData};
+    try{return await this.renderer.trial(async()=>[...await runChecks(checks,{root:this.root,press,element:name=>named(op.refs[name]),clickable},timeout),...await checkGroup(host,press)]);}
+    finally{for(const key of Object.keys(this.replayData))delete this.replayData[key];Object.assign(this.replayData,values);this.render(true);}
+  }
+  /** Goes through the same clicks again, holding after each one worth a picture until the panel asks for the next. */
+  private startWalk(){
+    const tried=this.codeTried,op=tried&&componentsOn(this.workflow,this.stateId).find(item=>item.id===tried.id),host=op&&[...this.root.querySelectorAll<HTMLElement>('[data-dx-code]')].find(el=>el.dataset.dxOwned===op.id);
+    if(!tried||!op||!host||!tried.shots.length)return;
+    const wanted=new Set(tried.shots);let stopped=false,tell:(label:string|null)=>void=()=>{},go:()=>void=()=>{},finished=false;
+    const press=async(el:HTMLElement)=>{
+      const {key,own,label}=this.clickKey(el);
+      // A second run never repeats an app click that could change real data.
+      if(stopped||!own&&risky.test(label)){stopped=true;throw new Error('The walk ended.');}
+      if(wanted.has(key))this.reveal(el);
+      await this.press(el);if(!wanted.delete(key))return;
+      await new Promise(resolve=>setTimeout(resolve,300));// let transitions finish before the picture
+      await new Promise<void>(resolve=>{const limit=setTimeout(()=>{stopped=true;resolve();},20000);go=()=>{clearTimeout(limit);resolve();};tell(`After clicking “${label}”${own?'':' (the app’s own)'}`);});
+      if(stopped)throw new Error('The walk ended.');
+    };
+    let done:Promise<void>|undefined;
+    const walk={
+      next:()=>finished?Promise.resolve(null):new Promise<string|null>(resolve=>{tell=resolve;
+        if(done)go();else done=this.tryComponent(op,host,tried.checks,press,90000).then(()=>{},()=>{}).then(()=>{finished=true;this.scrollBack();if(this.walk===walk)this.walk=null;tell(null);});}),
+      stop:async()=>{stopped=true;go();await done;if(this.walk===walk)this.walk=null;},
+    };
+    this.walk=walk;
+  }
+  /** Scrolls an element into view if it isn't, remembering where the page was. */
+  private reveal(el:HTMLElement){
+    const box=el.getBoundingClientRect();if(box.top>=0&&box.left>=0&&box.bottom<=innerHeight&&box.right<=innerWidth)return;
+    if(!this.codeScroll.length){for(let node=el.parentElement;node;node=node.parentElement)this.codeScroll.push({el:node,top:node.scrollTop,left:node.scrollLeft});}
+    el.scrollIntoView?.({block:'center',inline:'nearest',behavior:'instant' as ScrollBehavior});
+  }
+  private scrollBack(){for(const {el,top,left} of this.codeScroll.splice(0)){el.scrollTop=top;el.scrollLeft=left;}}
   private async press(el:HTMLElement){firePress(el);await settle();}
   private modalGuard=(event:Event)=>{
     if(!this.runningConnections)return;
@@ -624,6 +673,8 @@ export class Session {
   findSelected(){return this.selected?resolve(this.selected.locator,this.root,this.renderer.owned):null;}
   private async execute(c:Command):Promise<Snapshot> {
     if(this.destroyed)throw new Error('Wandel was disconnected. Reload this page to reconnect.');
+    // Anything but looking ends a walk first, so the page is back as it was.
+    if(this.walk&&!['codeWalk','assistantContext','snapshot'].includes(c.type))await this.walk.stop();
     if(c.type==='resumeWorkflow'){await this.resumeLive();return this.snapshot();}
     if(c.type==='dismissResumeChoice'){this.pausedWorkflow=null;await this.options.liveNavigation?.clear();this.emit();return this.snapshot();}
     if(c.type==='continueWorkflowHere'){
@@ -678,18 +729,24 @@ export class Session {
 
     if(c.type==='checkpointDraft'){await this.checkpoint();if(c.navigating){clearTimeout(this.draftTimer);this.navigating=true;}return this.snapshot();}
     if(c.type==='cancelWorkflowNavigation'){if(this.workflow.id===c.workflowId)this.navigating=false;return this.snapshot();}
-    if(c.type==='codeContext'||c.type==='codeApply'||c.type==='codeExplore'){
+    if(c.type==='codeContext'||c.type==='codeApply'||c.type==='codeExplore'||c.type==='codeWalk'){
       if(!assistantEnabled&&!this.options.assistantEnabled)throw new Error('The offline build supports local editing. Open regular Wandel for conversational edits.');
       // Code mode: the AI sees the page as cleaned HTML with the page's styles, and answers with one component.
     // The AI looking before it builds: elements in detail, real clicks on app controls and what they changed, sandboxed scripts.
     if(c.type==='codeExplore'){
       this.interacting=true;
       const values={...this.replayData};let found:Awaited<ReturnType<typeof explore>>;
-      try{found=await this.renderer.trial(()=>explore(c.steps,{root:this.root,refs:this.codeRefs,press:el=>this.press(el)}));}
+      try{found=await this.renderer.trial(()=>explore(c.steps,{root:this.root,refs:this.codeRefs,press:el=>this.press(el),reveal:el=>this.reveal(el)}));}
       finally{for(const key of Object.keys(this.replayData))delete this.replayData[key];Object.assign(this.replayData,values);this.render(true);}
       return {...this.snapshot(),codeExplored:found};
     }
+    if(c.type==='codeWalk'){
+      if(c.start){await this.walk?.stop();this.startWalk();}
+      const label=await this.walk?.next()??null;
+      return {...this.snapshot(),codeWalk:label===null?null:{label}};
+    }
     if(c.type==='codeContext'){
+      this.scrollBack();
       const page=pageForAI(this.root,{focus:this.findSelected()});this.codeRefs=page.refs;
       const components=componentsOn(this.workflow,this.stateId).map(op=>({id:op.id,title:op.title,html:op.html,css:op.css,js:op.js,refs:Object.keys(op.refs)}));
       const focus=this.findSelected(),selected=focus?[...page.refs].find(([,el])=>el===focus)?.[0]:undefined;
@@ -701,18 +758,17 @@ export class Session {
       if(c.answer.replaces&&!existing)throw new Error(`There is no component “${c.answer.replaces}” on this screen to change.`);
       const op=componentOperation(c.answer,this.codeRefs,this.root,existing);
       const checkpoint={token:c.token,before:this.workflow,stateId:this.stateId,dirty:this.dirty,past:[...this.history.past],future:[...this.history.future]};
-      const known=new Set(this.unresolved);
+      const known=new Set(this.unresolved);this.codeTried=null;
       this.commit(withComponent(this.workflow,this.stateId,op),this.stateId);
       const problems=this.unresolved.filter(issue=>!known.has(issue)&&/component|script/i.test(issue));
       const host=[...this.root.querySelectorAll<HTMLElement>('[data-dx-code]')].find(el=>el.dataset.dxOwned===op.id);
       if(!problems.length&&!host)problems.push('The component didn’t appear on the page: its place wasn’t found.');
       if(!problems.length&&host){
-        // The checks the AI wrote, with real clicks through the app's own handlers. Values they set are put back afterwards.
-        const region=(host.parentElement?.closest('section,article,main,[role=main],[role=dialog]')||host.parentElement)!;
-        const clickable=(el:HTMLElement)=>!el.closest('a[href],[type=submit]')&&(!!el.closest('[data-dx-code]')||region.contains(el)||Object.values(op.refs).some(path=>{try{return !!this.root.querySelector(path)?.contains(el);}catch{return false;}}));
-        const values={...this.replayData};
-        try{problems.push(...await this.renderer.trial(async()=>[...await runChecks(c.checks,{root:this.root,press:el=>this.press(el),element:name=>{const path=op.refs[name];try{return path?this.root.querySelector<HTMLElement>(path):null;}catch{return null;}},clickable}),...await checkGroup(host,el=>this.press(el))]));}
-        finally{for(const key of Object.keys(this.replayData))delete this.replayData[key];Object.assign(this.replayData,values);this.render(true);}
+        const clicked=new Map<string,boolean>();
+        problems.push(...await this.tryComponent(op,host,c.checks,async el=>{const {key,own}=this.clickKey(el);clicked.set(key,own);await this.press(el);}));
+        // Worth a picture: the component's own controls first, then the app's it works with; four at most.
+        const own=[...clicked].filter(([,mine])=>mine).map(([key])=>key),app=[...clicked].filter(([,mine])=>!mine).map(([key])=>key);
+        this.codeTried={id:op.id,checks:c.checks,shots:[...own.slice(0,app.length?3:4),...app].slice(0,4)};
         problems.push(...(this.renderer.codeReport().find(report=>report.id===op.id)?.errors||[]).map(error=>'While it ran: '+error));
       }
       this.assistantCheckpoint={...checkpoint,after:JSON.stringify(this.workflow)};
@@ -1076,7 +1132,7 @@ export class Session {
     if(editing.includes(c.type)&&!['copyPrompt','duplicateElement'].includes(c.type)&&this.assistant){const selected=this.findSelected();this.assistant.recordExternal('Manual '+c.type+' applied',selected?[selected]:[]);}
     this.emit();return this.snapshot();
   }
-  destroy(){if(this.destroyed)return;this.destroyed=true;clearTimeout(this.copyTimer);this.staleBanner?.remove();for(const type of behindModal)window.removeEventListener(type,this.modalGuard,true);for(const type of pressEvents)window.removeEventListener(type,this.pressGuard,true);document.removeEventListener('visibilitychange',this.checkStale);window.removeEventListener('focus',this.checkStale);this.stopWatch?.();this.assistant?.reset();this.closeComparison?.();this.closeLayouts?.();clearTimeout(this.draftTimer);window.removeEventListener('change',this.connectionChange,true);window.removeEventListener('keydown',this.connectionEnter,true);window.removeEventListener('dx-progress-done',this.progressDone,true);window.removeEventListener('input',this.inputMirror,true);window.removeEventListener('change',this.inputMirror,true);if(this.selectionFrame!==undefined)window.cancelAnimationFrame(this.selectionFrame);this.selectionFrame=undefined;window.removeEventListener('scroll',this.paintSelection,true);window.removeEventListener('resize',this.paintSelection);this.selectionOutline.remove();this.pageEditor.destroy();this.cancelDrag();window.removeEventListener('dragstart',this.nativeDrag,true);window.removeEventListener('pointerdown',this.dragStart,true);window.removeEventListener('pointermove',this.dragMove,true);window.removeEventListener('pointerup',this.dragEnd,true);window.removeEventListener('pointercancel',this.cancelDrag,true);window.removeEventListener('blur',this.blur);this.observer.disconnect();clearTimeout(this.timer);window.removeEventListener('click',this.handleClick,true);window.removeEventListener('pointermove',this.hover,true);window.removeEventListener('keydown',this.escape,true);window.removeEventListener('keyup',this.keyup,true);this.renderer.reset();this.outline.remove();this.listeners.clear();}
+  destroy(){if(this.destroyed)return;void this.walk?.stop();this.destroyed=true;clearTimeout(this.copyTimer);this.staleBanner?.remove();for(const type of behindModal)window.removeEventListener(type,this.modalGuard,true);for(const type of pressEvents)window.removeEventListener(type,this.pressGuard,true);document.removeEventListener('visibilitychange',this.checkStale);window.removeEventListener('focus',this.checkStale);this.stopWatch?.();this.assistant?.reset();this.closeComparison?.();this.closeLayouts?.();clearTimeout(this.draftTimer);window.removeEventListener('change',this.connectionChange,true);window.removeEventListener('keydown',this.connectionEnter,true);window.removeEventListener('dx-progress-done',this.progressDone,true);window.removeEventListener('input',this.inputMirror,true);window.removeEventListener('change',this.inputMirror,true);if(this.selectionFrame!==undefined)window.cancelAnimationFrame(this.selectionFrame);this.selectionFrame=undefined;window.removeEventListener('scroll',this.paintSelection,true);window.removeEventListener('resize',this.paintSelection);this.selectionOutline.remove();this.pageEditor.destroy();this.cancelDrag();window.removeEventListener('dragstart',this.nativeDrag,true);window.removeEventListener('pointerdown',this.dragStart,true);window.removeEventListener('pointermove',this.dragMove,true);window.removeEventListener('pointerup',this.dragEnd,true);window.removeEventListener('pointercancel',this.cancelDrag,true);window.removeEventListener('blur',this.blur);this.observer.disconnect();clearTimeout(this.timer);window.removeEventListener('click',this.handleClick,true);window.removeEventListener('pointermove',this.hover,true);window.removeEventListener('keydown',this.escape,true);window.removeEventListener('keyup',this.keyup,true);this.renderer.reset();this.outline.remove();this.listeners.clear();}
 }
 /** A real press: pointer, mouse and click events at the element's centre, so the page's own handlers run as for a person's click. */
 function firePress(target:HTMLElement){

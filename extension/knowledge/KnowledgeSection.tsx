@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {blankCopy} from './blank';
-import {addComponent,addRule,chooseTeam,chosenTeam,ensurePersonalKnowledge,enableKnowledge,forgetKnowledge,knowledgeStatus,readKnowledge,removeComponent,removeRule,storeLibrary,type KnowledgeTeam} from './store';
+import {addComponent,addRule,chooseTeam,chosenTeam,ensurePersonalKnowledge,enableKnowledge,forgetKnowledge,knowledgeStatus,readKnowledge,removeBuild,removeComponent,removeNote,removeRule,storeLibrary,type KnowledgeTeam} from './store';
 import {copiedElement} from '../content/tabClipboard';
 type Known=Awaited<ReturnType<typeof readKnowledge>>;
 /** App knowledge for this app: which team learns it, what it has learned, the team's rules and component library. */
@@ -19,7 +19,7 @@ export function KnowledgeSection({origin,pattern}:{origin:string;pattern:string}
  if(!/^https?:/.test(origin))return null;
  const host=new URL(origin).host,current=teams?.find(t=>t.id===team);
  return <details className="dx-project-brief dx-knowledge"><summary>App knowledge {current?.enabled?<small>· learning for {current.name}</small>:<small>· off</small>}</summary>
-  <p className="dx-muted">Wandel can remember {host}’s screens, design and components for your team, so every request starts knowing the app. It stores layout, design and button labels only: no names, numbers or other content.</p>
+  <p className="dx-muted">Wandel can remember {host}’s screens, design and components for your team, so every request starts knowing the app. It stores layout, design, button labels and how the app’s parts behave. Page text is taken out before anything is saved.</p>
   {status&&<p role="alert" className="dx-alert">{status}</p>}
   {signedOut?<p className="dx-muted">Sign in under Account to use App knowledge.</p>:!teams?<p className="dx-muted">Checking…</p>:!teams.length?<p className="dx-muted">Create a team under Account first, then come back here.</p>:<>
    <label className="dx-muted">Team for this app<select aria-label="Team for this app" value={team||''} disabled={busy} onChange={e=>void run(async()=>{const id=e.target.value||null;await chooseTeam(origin,id);setTeam(id);await load(id);})}>
@@ -31,6 +31,12 @@ export function KnowledgeSection({origin,pattern}:{origin:string;pattern:string}
     <div className="dx-section-title">TEAM RULES</div>
     <ul>{known.rules.map(r=><li key={r.id}><span>{r.text}</span><button className="dx-small" disabled={busy} onClick={()=>void run(async()=>{await removeRule(current.id,origin,r.id);await load();})}>Remove</button></li>)}</ul>
     <form onSubmit={e=>{e.preventDefault();void run(async()=>{await addRule(current.id,origin,rule.trim());setRule('');await load();});}}><input aria-label="New team rule" placeholder="Brand purple is #7B29FF" maxLength={200} value={rule} onChange={e=>setRule(e.target.value)}/><button className="dx-small" disabled={busy||rule.trim().length<3}>Add rule</button></form>
+    {!!known.notes?.length&&<><div className="dx-section-title">WHAT WANDEL LEARNED</div>
+    <p className="dx-muted">From requests that worked. Everyone on {current.name} gets these with their next request here. “…” marks words left out.</p>
+    <ul>{known.notes.map(n=><li key={n.id}><span>{n.text}</span><button className="dx-small" disabled={busy} aria-label={`Remove: ${n.text}`} onClick={()=>void run(async()=>{await removeNote(current.id,origin,n.id);await load();})}>Remove</button></li>)}</ul></>}
+    {!!known.builds?.length&&<><div className="dx-section-title">BUILT HERE BEFORE</div>
+    <p className="dx-muted">Components that worked, kept without their text as starting points for similar requests.</p>
+    <ul>{known.builds.map(b=><li key={b.id}><span>{b.title} <small>{b.pattern}</small></span><button className="dx-small" disabled={busy} aria-label={`Remove: ${b.title}`} onClick={()=>void run(async()=>{await removeBuild(current.id,origin,b.id);await load();})}>Remove</button></li>)}</ul></>}
     <div className="dx-section-title">COMPONENT LIBRARY</div>
     <ul>{known.components.map(c=><li key={c.id}><span>{c.name}</span><button className="dx-small" disabled={busy} onClick={()=>void run(async()=>{await removeComponent(current.id,origin,c.id);await load();})}>Remove</button></li>)}</ul>
     {copiedElement()?<form onSubmit={e=>{e.preventDefault();void run(async()=>{const held=copiedElement();if(!held)throw new Error('Copy something first: ＋ → Copy from page, or ask Wandel to copy it.');await addComponent(current.id,origin,name.trim(),pattern,blankCopy(held.copy));setName('');await load();setStatus('Saved to the team library. Its text is blanked except labels.');});}}>

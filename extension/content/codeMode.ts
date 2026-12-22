@@ -214,9 +214,11 @@ export function eventConstructors(view:Window){
  const w=view as unknown as Record<string,typeof Event>;
  return {Event:make(w.Event),CustomEvent:make(w.CustomEvent||w.Event),InputEvent:make(w.InputEvent||w.Event),KeyboardEvent:make(w.KeyboardEvent||w.Event),MouseEvent:make(w.MouseEvent||w.Event),FocusEvent:make(w.FocusEvent||w.Event)};
 }
-export type ExploreStep={tool:'inspect'|'click'|'run';ref:string;js:string};
-export type ExploreHooks={root:HTMLElement;refs:Map<string,HTMLElement>;press:(el:HTMLElement)=>Promise<void>};
-const risky=/\b(delete|remove|send|submit|save|publish|post|pay|buy|purchase|confirm|sign ?out|log ?out|archive|invite|share|upload|generate)\b/i;
+export type ExploreStep={tool:'inspect'|'click'|'run'|'screenshot';ref:string;js:string};
+export type ExploreHooks={root:HTMLElement;refs:Map<string,HTMLElement>;press:(el:HTMLElement)=>Promise<void>;
+ /** Brings an element into the visible part of the page. */
+ reveal?:(el:HTMLElement)=>void};
+export const risky=/\b(delete|remove|send|submit|save|publish|post|pay|buy|purchase|confirm|sign ?out|log ?out|archive|invite|share|upload|generate)\b/i;
 /** Runs the AI's exploring steps and says what each found, in words and short HTML. */
 export async function explore(steps:ExploreStep[],hooks:ExploreHooks):Promise<{tool:ExploreStep['tool'];ref:string;js:string;result:string}[]>{
  const out=[];
@@ -227,8 +229,10 @@ export async function explore(steps:ExploreStep[],hooks:ExploreHooks):Promise<{t
  }
  return out;
 }
-async function exploreOne(step:ExploreStep,{root,refs,press}:ExploreHooks):Promise<string>{
+async function exploreOne(step:ExploreStep,{root,refs,press,reveal}:ExploreHooks):Promise<string>{
  const target=step.ref?refs.get(step.ref.trim()):undefined;
+ // The panel takes the picture once this step returns; here the element is only brought into view.
+ if(step.tool==='screenshot'){if(step.ref&&!target?.isConnected)return `“${step.ref}” isn’t on the page any more; this is the page as it is.`;if(target)reveal?.(target);return 'The page at that moment.';}
  if(step.tool!=='run'&&(!target||!target.isConnected))return `“${step.ref}” isn’t on the page any more.`;
  if(step.tool==='inspect'){
   const el=target!,page=pageForAI(el,{budget:5000});

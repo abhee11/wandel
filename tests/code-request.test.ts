@@ -110,3 +110,35 @@ it('skills are picked for the kind of request',()=>{
  expect(skillsFor('Add an option in the 3 dots menu to "Correct speaker labels"... checkboxes ... save').map(s=>s.id)).toContain('mode-from-menu');
  expect(skillsFor('Put a summary text above the rubric meters. Clicking on edit should allow to edit that field as well.').map(s=>s.id)).toEqual(expect.arrayContaining(['edit-in-place']));
 });
+
+it('the reviewer sees the page after each main click, and the page is put back as it was',{timeout:60000},async()=>{
+ const s=await open(),said:any[]=[],reviews:any[]=[];
+ // A picture is what the page shows at that moment: which tabs are lit, and the feedback.
+ const capture=async()=>JSON.stringify({lit:[...document.querySelectorAll<HTMLElement>('.lp-tab,.Metric-sc-31')].filter(t=>t.style.borderBottom.includes('123, 41, 255')).map(t=>t.dataset.metric),text:document.querySelector('.FeedbackText-sc-40')!.textContent});
+ await runCodeRequest(io(s,async(input:any)=>[reply(input.page,script(true))],said,{candidates:1,capture,codeReview:async(input:any)=>{reviews.push(input);return {pass:true,problems:[]};}}));
+ expect(said.at(-1).edited).toBe(true);expect(reviews).toHaveLength(1);
+ const steps=reviews[0].steps.map((step:any)=>({label:step.label,...JSON.parse(step.image)}));expect(steps).toHaveLength(4);
+ const coverage=steps.find((x:any)=>/COVERAGE/.test(x.label)),talk=steps.find((x:any)=>/TALK TIME/.test(x.label));
+ expect(coverage).toMatchObject({lit:['coverage'],text:'Coverage feedback'});expect(talk).toMatchObject({lit:['talk'],text:'Talk time feedback'});expect(talk.label).toMatch(/the app’s own/);
+ // Nothing is left held or selected by the walk, and the prototype still works.
+ expect((s as any).walk).toBeNull();expect([...document.querySelectorAll<HTMLElement>('.lp-tab')].some(t=>t.style.borderBottom.includes('123, 41, 255'))).toBe(false);
+});
+
+it('a walk left waiting ends as soon as anything else happens',{timeout:60000},async()=>{
+ const s=await open(),page=(await s.dispatch({type:'codeContext'})).codePage!,answer=reply(page,script(true));
+ expect((await s.dispatch({type:'codeApply',answer:answer.component,checks:answer.checks,token:'t'})).codeResult!.problems).toEqual([]);
+ expect((await s.dispatch({type:'codeWalk',start:true})).codeWalk!.label).toMatch(/After clicking/);expect((s as any).walk).not.toBeNull();
+ await s.dispatch({type:'undo'});expect((s as any).walk).toBeNull();expect(document.querySelectorAll('.lp-tab')).toHaveLength(0);
+ expect((await s.dispatch({type:'codeWalk',start:false})).codeWalk).toBeNull();
+});
+
+it('exploring can take a screenshot between clicks, and the AI gets it with its next turn',{timeout:60000},async()=>{
+ const s=await open(),calls:any[]=[];let shots=0;
+ const capture=async()=>`shot ${++shots}: ${document.querySelector('.FeedbackText-sc-40')!.textContent}`;
+ const codeConversation=async(input:any)=>{calls.push(input);const click=(m:string)=>({tool:'click',ref:ref(input.page.html,`[data-metric=${m}]`),js:''}),shot={tool:'screenshot',ref:'',js:''};
+  return [calls.length===1?{...reply(input.page,''),status:'explore',explore:[click('talk'),shot,click('engagement'),shot]}:{...reply(input.page,''),status:'answer',message:'ok'}];};
+ await runCodeRequest(io(s,codeConversation,[],{candidates:1,capture}));
+ expect(calls[0].canShoot).toBe(true);expect(calls[1].explored.map((x:any)=>x.tool)).toEqual(['click','screenshot','click','screenshot']);
+ expect(calls[1].exploreImages).toEqual([{label:'Exploring screenshot 1',image:'shot 2: Talk time feedback'},{label:'Exploring screenshot 2',image:'shot 3: Engagement feedback'}]);
+ expect(calls[1].explored[1].result).toContain('Exploring screenshot 1');
+});

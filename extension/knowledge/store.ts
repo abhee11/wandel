@@ -1,5 +1,5 @@
 import {accountAPI} from '../sidepanel/accountClient';
-import type {ComponentCopy} from './schema';
+import type {ComponentCopy,Learned} from './schema';
 /** The panel's side of App knowledge: which team an app learns for (per app, on this computer), the server calls, and a
  * copy of the team's component library that the page reads to paste from it. */
 export type KnowledgeTeam={id:string;name:string;role:'owner'|'member';enabled:boolean};
@@ -32,12 +32,15 @@ export async function ensurePersonalKnowledge(origin:string):Promise<string|null
 }
 const q=(origin:string)=>'?origin='+encodeURIComponent(origin);
 export const knowledgeStatus=(origin:string)=>accountAPI<{teams:KnowledgeTeam[]}>('/knowledge'+q(origin));
-export const readKnowledge=(team:string,origin:string)=>accountAPI<{screens:{pattern:string;summary:{title:string;headings:string[]};updatedAt:string}[];design:Record<string,Record<string,string>>|null;components:LibraryComponent[];rules:{id:string;text:string}[]}>(`/knowledge/${team}${q(origin)}`);
+export const readKnowledge=(team:string,origin:string)=>accountAPI<{screens:{pattern:string;summary:{title:string;headings:string[]};updatedAt:string}[];design:Record<string,Record<string,string>>|null;components:LibraryComponent[];rules:{id:string;text:string}[];notes?:{id:string;text:string}[];builds?:{id:string;title:string;pattern:string}[]}>(`/knowledge/${team}${q(origin)}`);
 export const enableKnowledge=(team:string,origin:string)=>accountAPI(`/knowledge/${team}/enable`,'POST',{origin});
 export const forgetKnowledge=(team:string,origin:string)=>accountAPI(`/knowledge/${team}${q(origin)}`,'DELETE');
 export const addRule=(team:string,origin:string,text:string)=>accountAPI(`/knowledge/${team}/rules`,'POST',{origin,rule:{text}});
 export const removeRule=(team:string,origin:string,id:string)=>accountAPI(`/knowledge/${team}/rules/${id}${q(origin)}`,'DELETE');
 export const addComponent=(team:string,origin:string,name:string,pattern:string|null,copy:ComponentCopy)=>accountAPI<{id:string}>(`/knowledge/${team}/components`,'POST',{origin,component:{name,pattern,copy}});
 export const removeComponent=(team:string,origin:string,id:string)=>accountAPI(`/knowledge/${team}/components/${id}${q(origin)}`,'DELETE');
+export const addLearned=(team:string,origin:string,learned:Learned)=>accountAPI<{notes:number;build:boolean}>(`/knowledge/${team}/learned`,'POST',{origin,learned});
+export const removeNote=(team:string,origin:string,id:string)=>accountAPI(`/knowledge/${team}/notes/${id}${q(origin)}`,'DELETE');
+export const removeBuild=(team:string,origin:string,id:string)=>accountAPI(`/knowledge/${team}/builds/${id}${q(origin)}`,'DELETE');
 /** Keeps the page's copy of the library in step with the server. */
 export async function storeLibrary(origin:string,components:LibraryComponent[]){await local()?.set({[libraryKey(origin)]:components}).catch(()=>{});}

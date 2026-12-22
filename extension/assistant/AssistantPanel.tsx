@@ -27,6 +27,7 @@ import {uid,PROJECT_CONTEXT_LIMIT,type ProjectContext,type Snapshot,type Visited
 const words=(text:string)=>text.trim()?text.trim().split(/\s+/).length:0;
 import {accountAPI,signIn} from '../sidepanel/accountClient';
 import {setKnowledgeTarget,planConversation,verifyConversation,transcribeInstruction,speakReply,reportFailure,availableModels,chosenModel,chooseModel,codeMode,codeConversation,codeReview} from './client';
+import {shareLearned} from '../knowledge/share';
 import {PushToTalk} from './voice';
 import type {PageContext,AssistantPlan} from './schema';
 import {INSTRUCTION_LIMIT} from './schema';
@@ -200,12 +201,13 @@ export function AssistantPanel({bridge,snapshot,onSave,onBusyChange,onVisualEdit
    const talkContext=(page:PageContext):PageContext=>talkOn.current?{...page,talk:{...(speaker.current?{speaker:speaker.current}:{}),recent:recentLines.current}}:page;
    // The team App knowledge for this app and screen, if a team learns it here (the server checks membership again).
    // Optional: a failure here never stops the request.
+   let knowledge:{team:string;origin:string;pattern:string}|null=null;
    try{const href=(()=>{try{return stateURL(snapshot.workflow,snapshot.stateId);}catch{return '';}})(),team=href?await chosenTeam(snapshot.workflow.origin).catch(()=>null):null;
-    setKnowledgeTarget(team&&href?{team,origin:snapshot.workflow.origin,pattern:screenPattern(href)}:null);}catch{/* no App knowledge for this request */}
+    knowledge=team&&href?{team,origin:snapshot.workflow.origin,pattern:screenPattern(href)}:null;setKnowledgeTarget(knowledge);}catch{/* no App knowledge for this request */}
    // Code mode (server switch or this browser's): the AI writes one component and its checks instead of a plan of steps.
    // An answer to a question continues on the path that asked it; a new request goes to code mode only if it can be built on this screen.
    const viaCode=codeMode()&&(followUp&&recordTurn?!!(followUp as {code?:boolean}).code:codeSuits(value));
-   ({waiting}=await (viaCode?(io:Parameters<typeof runRequest>[0])=>runCodeRequest({...io,codeConversation,codeReview}):runRequest)({learn:page=>{try{void learnFrom(page,stateURL(snapshot.workflow,snapshot.stateId),snapshot.workflow.origin);}catch{/* learning is optional */}},bridge,context,capture,planConversation:(...args)=>planConversation(...args),verifyConversation:(...args)=>verifyConversation(...args),talkContext,workflow:()=>snapshot.workflow,setProgress,setMessage,answer,remember,setClarification,applying,onSave,stillHere,
+   ({waiting}=await (viaCode?(io:Parameters<typeof runRequest>[0])=>runCodeRequest({...io,codeConversation,codeReview,knowledge,share:learned=>shareLearned(knowledge,learned)}):runRequest)({learn:page=>{try{void learnFrom(page,stateURL(snapshot.workflow,snapshot.stateId),snapshot.workflow.origin);}catch{/* learning is optional */}},bridge,context,capture,planConversation:(...args)=>planConversation(...args),verifyConversation:(...args)=>verifyConversation(...args),talkContext,workflow:()=>snapshot.workflow,setProgress,setMessage,answer,remember,setClarification,applying,onSave,stillHere,
     conversation,reopen,lastPlan,spokenLine,clarificationRequest,continuation,pending,watchRequest,epoch,scopeRef,referenceRef,request,controller,followUp,recordTurn,value,origin,userId,hops}));
   }catch(e){if(request===epoch.current){failed=true;void bridge.send({type:'assistantRemember',memory:{...emptyAssistantMemory(),...snapshot.workflow.assistantMemory,pending:value.slice(0,300)}}).catch(()=>{});const detail=timedOut?'[ASSISTANT_TIMEOUT]':e instanceof Error?e.message:'Could not get a reply.',applyingNow=!!activeRequest.current?.applying;
    // The request stays one tap away whenever repeating it cannot duplicate an applied change.

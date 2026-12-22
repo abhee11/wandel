@@ -4,16 +4,22 @@
  * 2. explore when needed: the AI inspects elements, clicks app controls to see what they do, runs scripts (up to 3 rounds);
  * 3. build two independent answers, each with criteria restating the request, and try them in turn:
  *    the AI's own checks with real clicks, Wandel's own tests, then an independent screenshot review;
- * 4. send what failed back, up to twice, before saying anything is done; keep what it learned for next time.
+ *    of the page before, after, and after each main click;
+ * 4. send what failed back, up to twice, before saying anything is done; keep what it learned for next time, for the
+ *    whole team when one learns this app.
  */
 import {conversationHistory} from './conversation';
 import type {RequestIO} from './requestLoop';
 import type {CodeAnswer,CodeRequest,CodeReviewRequest} from './codeSchema';
 
-export const CODE_FIX_ROUNDS=2,EXPLORE_ROUNDS=3;
+export const CODE_FIX_ROUNDS=2,EXPLORE_ROUNDS=3,STEP_SHOTS=4;
 export type CodeIO=Pick<RequestIO,'bridge'|'context'|'capture'|'setProgress'|'answer'|'applying'|'onSave'|'conversation'|'clarificationRequest'|'pending'|'epoch'|'scopeRef'|'referenceRef'|'request'|'controller'|'value'|'origin'|'userId'|'followUp'|'recordTurn'>&{
  codeConversation(input:Omit<CodeRequest,'requestId'|'model'>,signal:AbortSignal):Promise<CodeAnswer[]>;
  codeReview?(input:Omit<CodeReviewRequest,'requestId'|'model'>,signal:AbortSignal):Promise<{pass:boolean;problems:string[]}>;
+ /** The team learning this app, whose knowledge goes with each request. */
+ knowledge?:CodeRequest['knowledge']|null;
+ /** Gives a working request's notes and component to that team. False when they weren't saved there. */
+ share?(learned:{notes:string;component:CodeAnswer['component']}):Promise<boolean>;
  /** Two independent answers per build (default on); off halves the cost. */
  candidates?:1|2;
 };
@@ -34,6 +40,12 @@ export function rememberAppNotes(url:string,notes:string){
  try{localStorage.setItem(notesKey(url),text.trim());}catch{/* memory is optional */}
 }
 
+/** Notes go to the team when one learns this app, with any this browser kept from before; otherwise they stay in this browser. */
+async function keepLearned(io:CodeIO,url:string,reply:CodeAnswer){
+ if(io.knowledge&&io.share&&await io.share({notes:[reply.notes,readAppNotes(url)].filter(Boolean).join('\n'),component:reply.component}).catch(()=>false)){try{localStorage.removeItem(notesKey(url));}catch{/* kept twice, harmless */}return;}
+ rememberAppNotes(url,reply.notes);
+}
+
 const turnUUID=(id:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)?id:undefined;
 
 export async function runCodeRequest(io:CodeIO):Promise<{waiting:boolean}>{
@@ -46,8 +58,8 @@ export async function runCodeRequest(io:CodeIO):Promise<{waiting:boolean}>{
  const look=async()=>{const snapshot=await bridge.send({type:'codeContext'});if(!snapshot.codePage)throw new Error('This page can’t be read for building yet. Reload the tab and try again.');return snapshot.codePage;};
  setProgress('Reading the page…');
  let page=await look();const before=await shot(),appNotes=readAppNotes(page.url);
- const base=()=>({instruction,page,...(history.length?{history}:{}),...(before?{pageScreenshot:before}:{}),...(referenceRef.current?{referenceImage:referenceRef.current}:{}),...(appNotes?{appNotes}:{}),...(turnId?{turnId}:{})});
- const explored:NonNullable<CodeRequest['explored']>=[];
+ const base=()=>({instruction,page,...(history.length?{history}:{}),...(before?{pageScreenshot:before}:{}),...(referenceRef.current?{referenceImage:referenceRef.current}:{}),...(appNotes?{appNotes}:{}),...(io.knowledge?{knowledge:io.knowledge}:{}),canShoot:true,...(shots.length?{exploreImages:shots}:{}),...(turnId?{turnId}:{})});
+ const explored:NonNullable<CodeRequest['explored']>=[],shots:NonNullable<CodeRequest['exploreImages']>=[];let taken=0;
  const ask=async(extra:Partial<CodeRequest>,candidates:1|2)=>{
   // Explore first, as a developer would, until the AI has what it needs.
   for(let round=0;;round++){
@@ -57,12 +69,28 @@ export async function runCodeRequest(io:CodeIO):Promise<{waiting:boolean}>{
    const first=replies[0];
    if(first.status!=='explore'||round>=EXPLORE_ROUNDS)return [first];
    setProgress('Looking at how the page works…');
-   const result=await bridge.send({type:'codeExplore',steps:first.explore});
-   explored.push(...(result.codeExplored||[]).map(step=>({...step,result:step.result.slice(0,6000)})));explored.splice(0,Math.max(0,explored.length-24));
+   // The steps run in order; the page waits after each screenshot step while the panel takes the picture.
+   for(let at=0;at<first.explore.length;){
+    const stop=first.explore.findIndex((step,i)=>i>=at&&step.tool==='screenshot'),end=stop<0?first.explore.length:stop+1;
+    const result=await bridge.send({type:'codeExplore',steps:first.explore.slice(at,end)}),found=(result.codeExplored||[]).map(step=>({...step,result:step.result.slice(0,6000)}));at=end;
+    if(!current())return null;
+    if(stop>=0&&found.length){const image=await shot(),last=found[found.length-1];if(image){const label=`Exploring screenshot ${++taken}`;shots.push({label,image});shots.splice(0,Math.max(0,shots.length-3));last.result+=` See “${label}”.`;}else last.result='The page couldn’t be photographed; use inspect instead.';}
+    explored.push(...found);
+   }
+   explored.splice(0,Math.max(0,explored.length-24));
    page=await look();
   }
  };
  let id='';
+ // Goes through the component's main clicks again, with a picture after each; the page is put back at the end.
+ const stepShots=async()=>{
+  const steps:CodeReviewRequest['steps']=[];
+  try{for(let start=true;steps.length<=STEP_SHOTS;start=false){
+   const at=(await bridge.send({type:'codeWalk',start})).codeWalk;if(!at||!current())break;
+   const image=steps.length<STEP_SHOTS?await shot():undefined;if(image)steps.push({label:at.label.slice(0,200),image});
+  }}catch{/* the review works without them */}
+  return steps;
+ };
  // Places one answer, tries it every way Wandel can, and returns what's wrong with it.
  const attempt=async(reply:CodeAnswer):Promise<string[]>=>{
   const component={...reply.component,replaces:reply.component.replaces||id};
@@ -71,7 +99,7 @@ export async function runCodeRequest(io:CodeIO):Promise<{waiting:boolean}>{
   catch(error){problems=[error instanceof Error?error.message:'It couldn’t be placed on the page.'];}
   if(!problems.length&&before&&io.codeReview){
    setProgress('Checking how it looks…');const after=await shot();
-   if(after){try{const review=await io.codeReview({instruction,criteria:reply.criteria,before,after,steps:[],...(turnId?{turnId}:{})},controller.signal);if(!review.pass)problems=review.problems.map(p=>'Review of the screenshot: '+p);}catch{/* the review is a second opinion; without it the checks stand */}}
+   if(after){try{const review=await io.codeReview({instruction,criteria:reply.criteria,before,after,steps:await stepShots(),...(turnId?{turnId}:{})},controller.signal);if(!review.pass)problems=review.problems.map(p=>'Review of the screenshot: '+p);}catch{/* the review is a second opinion; without it the checks stand */}}
   }
   return problems;
  };
@@ -87,7 +115,7 @@ export async function runCodeRequest(io:CodeIO):Promise<{waiting:boolean}>{
    setProgress(round?'Trying the fix…':index?'Trying another way…':'Building it and trying it…');
    const problems=await attempt(reply);if(!current())return {waiting:false};
    if(!best||problems.length<best.problems.length)best={reply,problems};
-   if(!problems.length){onSave();pending.current='';rememberAppNotes(page.url,reply.notes);answer(reply.message,true);return {waiting:false};}
+   if(!problems.length){onSave();pending.current='';answer(reply.message,true);void keepLearned(io,page.url,reply);return {waiting:false};}
   }
   if(round===CODE_FIX_ROUNDS)break;
   page=await look();

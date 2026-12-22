@@ -30,4 +30,7 @@ export const ComponentCopySchema=CopySchema.superRefine((nodes,ctx)=>{nodes.forE
 });});
 export const ComponentSchema=z.object({name:label,pattern:PatternSchema.nullable(),copy:ComponentCopySchema}).strict();
 export const RuleSchema=z.object({text:z.string().trim().min(3).max(200).refine(t=>!EMAIL.test(t)&&!PHONE.test(t),'Rules can’t hold contact details.')}).strict();
+/** What a successful code-mode request leaves for the team. The server takes the page's words out again (scrub.ts) before storing either part. */
+export const LearnedSchema=z.object({notes:z.string().max(8000),build:z.object({title:z.string().max(120),pattern:PatternSchema,html:z.string().max(20000),css:z.string().max(12000),js:z.string().max(30000)}).strict().optional()}).strict();
+export type Learned=z.infer<typeof LearnedSchema>;
 export type ComponentCopy=CopyNode[];

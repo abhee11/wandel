@@ -105,18 +105,21 @@ export function createPlatform(options:{db:DB;config:Config;ai:AIProvider;mail:M
   if(path==='/api/invites/accept'&&method==='POST'){rateLimit(db,'invite-accept:'+u.id,20,clock().getTime(),3600000);return json(teams.accept(u,await body(req)));}
   // App knowledge: what Wandel learned about an app for a team. The app is named by its origin in the query or body.
   if(path==='/api/knowledge'&&method==='GET')return json({teams:knowledge.status(u.id,new URL(req.url).searchParams.get('origin')||'')});
-  const knowledgePath=path.match(/^\/api\/knowledge\/([0-9a-f-]{36})(?:\/(enable|screen|design|components|rules)(?:\/([0-9a-f-]{36}))?)?$/);
+  const knowledgePath=path.match(/^\/api\/knowledge\/([0-9a-f-]{36})(?:\/(enable|screen|design|components|rules|learned|notes|builds)(?:\/([0-9a-f-]{36}))?)?$/);
   if(knowledgePath){const [,teamId,part,item]=knowledgePath,query=new URL(req.url).searchParams.get('origin')||'';
    if(!part&&method==='GET')return json(knowledge.read(u.id,teamId,query));
    if(!part&&method==='DELETE')return json(knowledge.forget(u.id,teamId,query));
    if(item&&method==='DELETE'&&part==='components')return json(knowledge.removeComponent(u.id,teamId,query,item));
    if(item&&method==='DELETE'&&part==='rules')return json(knowledge.removeRule(u.id,teamId,query,item));
+   if(item&&method==='DELETE'&&part==='notes')return json(knowledge.removeNote(u.id,teamId,query,item));
+   if(item&&method==='DELETE'&&part==='builds')return json(knowledge.removeBuild(u.id,teamId,query,item));
    if(!item&&(method==='POST'||method==='PUT')&&part){rateLimit(db,'knowledge-write:'+u.id,240,clock().getTime(),3600000);
     const data=z.object({origin:z.string().max(300)}).passthrough().parse(await body(req)),{origin,...rest}=data as {origin:string}&Record<string,unknown>;
     if(part==='enable')return json(knowledge.enable(u.id,teamId,origin));
     if(part==='screen')return json(knowledge.putScreen(u.id,teamId,origin,rest.screen));
     if(part==='design')return json(knowledge.putDesign(u.id,teamId,origin,rest.design));
     if(part==='components')return json(knowledge.addComponent(u.id,teamId,origin,rest.component));
+    if(part==='learned')return json(knowledge.learn(u.id,teamId,origin,rest.learned));
     if(part==='rules')return json(knowledge.addRule(u.id,teamId,origin,rest.rule));}
   }
   const teamPath=path.match(/^\/api\/teams\/([0-9a-f-]{36})(?:\/(members|invites)(?:\/([^/]+))?)?$/);

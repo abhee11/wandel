@@ -18,6 +18,7 @@ import {Session,pressTarget} from '../extension/content/session';
 import {Repository,BrowserStorage} from '../extension/storage/store';
 import {runRequest} from '../extension/assistant/requestLoop';
 import {planConversation,verifyConversation,setKnowledgeTarget,codeConversation,codeReview} from '../extension/assistant/client';
+import {shareLearned} from '../extension/knowledge/share';
 import {runCodeRequest,codeSuits} from '../extension/assistant/codeRequest';
 import {blankCopy,screenPattern} from '../extension/knowledge/blank';
 import {drawnBy} from '../extension/content/codeMode';
@@ -223,7 +224,7 @@ it.skipIf(!live||!process.env.REPLAY_CASE)('replays the conversation without dea
   let waiting=false;
   // As the panel does before each request: the team App knowledge for this app and screen.
   setKnowledgeTarget(knowledgeTeam?{team:knowledgeTeam,origin:'https://replay.test',pattern:screenPattern(url)}:null);
-  const run=process.env.REPLAY_CODE==='1'&&(followUp&&recordTurn?!!(followUp as {code?:boolean}).code:codeSuits(value))?(io:Parameters<typeof runRequest>[0])=>runCodeRequest({...io,codeConversation,codeReview,candidates:process.env.REPLAY_CANDIDATES==='1'?1:2}):runRequest;
+  const run=process.env.REPLAY_CODE==='1'&&(followUp&&recordTurn?!!(followUp as {code?:boolean}).code:codeSuits(value))?(io:Parameters<typeof runRequest>[0])=>runCodeRequest({...io,codeConversation,codeReview,knowledge:knowledgeTeam?{team:knowledgeTeam,origin:'https://replay.test',pattern:screenPattern(url)}:null,share:learned=>shareLearned(knowledgeTeam?{team:knowledgeTeam,origin:'https://replay.test',pattern:screenPattern(url)}:null,learned),candidates:process.env.REPLAY_CANDIDATES==='1'?1:2}):runRequest;
   try{({waiting}=await run({learn:page=>{void learnFrom(page,url,'https://replay.test');},bridge,context:async(inspect,instruction)=>(await bridge.send({type:'assistantContext',chat:true,...(inspect?{inspect}:{}),...(instruction?{instruction}:{})} as Command)).assistant!.context!,
    capture:async()=>undefined,planConversation:(...args)=>planConversation(...args).then(plan=>{const page=args[1];log({plan:plan.status,views:page.views.map(v=>v.title.slice(0,30)+' '+(v.route||'')+(v.id===page.stateId?' (here)':'')),opens:plan.status==='open'?page.elements.find(e=>e.ref===plan.candidates[0])?.name?.slice(0,60):undefined,message:plan.message.slice(0,300),candidates:plan.candidates,actions:plan.actions.map(a=>a.kind+' '+a.targets.join(',')+(a.text?' “'+a.text+'”':'')+(a.resultRef?' → '+a.resultRef:'')),next:plan.next});return plan;}),verifyConversation:(...args)=>verifyConversation(...args),
    talkContext:page=>page,workflow:()=>session.snapshot().workflow,setProgress:t=>log({progress:t}),setMessage:t=>{replies.push(t);log({message:t});},
